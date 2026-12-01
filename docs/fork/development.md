@@ -70,6 +70,14 @@ Go 版本以 `go.mod` 为准；这里没有旧项目的 `pnpm build:web`、Vite 
 隔离 HOME、USERPROFILE、XDG 和数据目录，清除指向真实 Agent 配置的环境覆盖；使用合成 Web/Gateway Key、模拟上游，并设置 `MAGPIE_NO_ACCOUNTS=1`、`DO_NOT_TRACK=1`。
 测试不得读取真实 `~/.config/magpie` 或其他 Agent 凭据，不启动账号发现、桌面 Agent 或客户端进程。Go 检查在切换 HOME 前固定构建与模块缓存路径，沿用上游测试隔离方式。
 
+运行真实测试进程时，把二进制复制到隔离目录后再启动：仓库根目录已有 `data/`，
+从根目录执行 `./magpie` 会触发上游 portable 模式，使 HOME/XDG 隔离失效。
+Chromium 的 Unix socket 路径有长度限制，运行时临时目录应使用较短路径。
+有些源码守卫会递归扫描被 Git 忽略的目录；`data/debug/` 中的旧源码或 Go 临时文件
+可能污染检查。可用 `git write-tree` 和 `git archive` 导出当前索引的完整源码快照到
+`data/debug/<任务>/source/` 验证，记录树哈希，并在提交前确认运行代码仍与该快照一致。
+这只是验证用快照，开发与合并仍在本仓库 `dev` 完成。
+
 | 改动 | 必要验证 |
 | --- | --- |
 | 纯文档、规则 | 核对链接、命令、路径、当前行为和敏感信息；`git diff --check`，无需应用测试 |
