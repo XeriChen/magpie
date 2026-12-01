@@ -1,5 +1,21 @@
 # Notes for coding agents
 
+## This fork: read first
+
+This is `XeriChen/magpie`, a frontend-only fork of `yetone/magpie`.
+**Never make local backend changes.** Backend changes enter only by syncing
+upstream. Customize the existing frontend in `internal/gui/assets`, with its
+browser tests and documentation; do not change Go source, backend dependencies,
+API semantics, storage, or backend build logic to support a frontend feature.
+
+Read [fork scope](docs/fork/README.md) and [development](docs/fork/development.md)
+before working; read [gateway operations](docs/fork/gateway.md) only when needed.
+Work on `dev` in this checkout, without worktrees or feature branches. Integrate
+into `main` with `git merge --no-ff dev` after review and applicable checks.
+The fork's scope, workflow and risk-based verification take precedence over the
+upstream workflow below and in linked documents. Upstream release, account and
+deployment procedures do not authorize operating those services for this fork.
+
 ## Subsystem design and review
 
 Before changing a documented subsystem, read its

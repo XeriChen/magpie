@@ -1,3 +1,6 @@
+> **XeriChen fork：只微调前端，后端永远不做本地修改，仅随上游更新。**
+> 项目定位、开发同步和网关操作见 [fork 说明](docs/fork/README.md)。下文为上游 Magpie 说明。
+
 <div align="center">
 
 <a href="https://usemagpie.ai/zh/"><img src="site/public/img/icon-256.png" width="112" alt="magpie"></a>

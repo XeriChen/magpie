@@ -1,3 +1,7 @@
+> **XeriChen fork:** frontend tweaks only; the backend changes only through upstream sync.
+> See the [fork guide](docs/fork/README.md) for scope, development and gateway operations.
+> The documentation below describes upstream Magpie.
+
 <div align="center">
 
 <a href="https://usemagpie.ai"><img src="site/public/img/icon-256.png" width="112" alt="magpie"></a>
