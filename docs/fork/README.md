@@ -17,6 +17,7 @@
 | 内容 | 入口 |
 | --- | --- |
 | 本 fork 开发、验证和同步 | [开发约定](development.md) |
+| 同步 Daily、推送和免编译部署 | [更新脚本](update.md) |
 | 网关配置、凭据和数据 | [操作要点](gateway.md) |
 | Agent 入口 | [AGENTS.md](../../AGENTS.md)；CLAUDE.md 已引用它 |
 | 上游架构与行为 | [子系统索引](../subsystems/README.md)、[原生参考](../reference.md)及对应源码 |
