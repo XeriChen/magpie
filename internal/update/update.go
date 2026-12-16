@@ -20,6 +20,8 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -419,18 +421,24 @@ func Stage(ctx context.Context, rel *Release, bundle string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	zip := filepath.Join(dir, AppAsset())
-	if err := download(ctx, a, zip); err != nil {
-		os.RemoveAll(dir)
-		return "", err
-	}
 	out := filepath.Join(dir, "unzip")
-	step(ctx, StepUnpack)
-	if b, err := proc.CommandContext(ctx, "ditto", "-x", "-k", zip, out).CombinedOutput(); err != nil {
-		os.RemoveAll(dir)
-		return "", fmt.Errorf("unzip: %v: %s", err, b)
+	// a patch from the app installed, when the release has one
+	// (patch.go); else the whole zip
+	if !patchedApp(ctx, rel, bundle, out) {
+		zip := filepath.Join(dir, AppAsset())
+		if err := download(ctx, a, zip); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+		step(ctx, StepUnpack)
+		if b, err := proc.CommandContext(ctx, "ditto", "-x", "-k", zip, out).CombinedOutput(); err != nil {
+			os.RemoveAll(dir)
+			return "", fmt.Errorf("unzip: %v: %s", err, b)
+		}
+		// the zip stays until the app is installed (Install removes the
+		// folder): another magpie that uses this one may ask for it
+		// (upstream.go)
 	}
-	os.Remove(zip)
 	// the zip holds magpie.app, which leaves that name at once: a folder
 	// ending in .app beside the installed one is taken by LaunchServices
 	// for a second magpie, and Spotlight lists it after it is gone (#3965)
@@ -499,17 +507,43 @@ func stageDir(dir string) string {
 // magpie quit and never came back (#2362, #4983). Where the folder is not
 // magpie's to change the error is a permission one (NeedsAdmin), and
 // InstallAsAdmin can do it instead.
+//
+// The two trade places in one step (swapFiles), so there is no moment
+// without an app at bundle: one moved aside and the new one moved in after
+// left none, for the login item to open, when magpie was ended between the
+// two, as a shutdown that won't wait does. Where the volume can't swap,
+// it is the two renames.
 func Install(staged, bundle string) error {
+	// the copies nothing runs from go first, so this one takes the
+	// lowest free place (retiredPath)
+	RemoveRetired(bundle)
 	old := retiredPath(bundle)
 	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(bundle, old); err != nil {
+	err := swapStep(staged, bundle)
+	if err == nil {
+		// the running copy is at staged now, and goes where it is kept
+		// while it runs; left there, the next Stage clears it, after
+		// this one has quit
+		if err := renameFile(staged, old); err != nil {
+			log.Println("update: the app replaced stays in", filepath.Dir(staged)+":", err)
+			os.Remove(filepath.Dir(old))
+			return nil
+		}
+		os.RemoveAll(filepath.Dir(staged)) // .magpie-update
+		return nil
+	}
+	if !errors.Is(err, errNoSwap) {
 		os.Remove(filepath.Dir(old)) // only when empty
 		return err
 	}
-	if err := os.Rename(staged, bundle); err != nil {
-		os.Rename(old, bundle) // put it back
+	if err := renameFile(bundle, old); err != nil {
+		os.Remove(filepath.Dir(old)) // only when empty
+		return err
+	}
+	if err := renameFile(staged, bundle); err != nil {
+		renameFile(old, bundle) // put it back
 		os.Remove(filepath.Dir(old))
 		return err
 	}
@@ -723,8 +757,11 @@ func openCommand(bundle string, window, quiet bool) string {
 	if quiet || !window {
 		g = "-g "
 	}
+	// gui, not a plain open: one with Show window when magpie opens Off
+	// shows the tray icon alone (gui.PlainOpen), and a restart with the
+	// window up brings it back
 	if window {
-		return fmt.Sprintf("open -n %s%q", g, bundle)
+		return fmt.Sprintf("open -n %s%q --args gui", g, bundle)
 	}
 	return fmt.Sprintf("open -n %s%q --args tray", g, bundle)
 }
@@ -758,17 +795,26 @@ func StageBinary(ctx context.Context, rel *Release) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return stageBinaryFor(ctx, a, exe)
+	return stageBinaryFrom(ctx, rel, BinaryAsset(), a, exe)
 }
 
+// stageBinaryFor downloads a for exe, whole.
 func stageBinaryFor(ctx context.Context, a Asset, exe string) (string, error) {
+	return stageBinaryFrom(ctx, nil, "", a, exe)
+}
+
+// stageBinaryFrom downloads a, rel's file name, for exe: made from exe and
+// a patch when rel has one from it (patch.go), else whole.
+func stageBinaryFrom(ctx context.Context, rel *Release, name string, a Asset, exe string) (string, error) {
 	tmp, err := binaryStage(exe)
 	if err != nil {
 		return "", err
 	}
-	if err := download(ctx, a, tmp); err != nil {
-		dropStage(tmp)
-		return "", err
+	if !patchedBinary(ctx, rel, name, exe, tmp) {
+		if err := download(ctx, a, tmp); err != nil {
+			dropStage(tmp)
+			return "", err
+		}
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		os.Remove(tmp)
@@ -912,6 +958,7 @@ func InstallBinary(staged, exe string) error {
 // download removed.
 func InstallBinaryAside(staged, exe string) (string, error) {
 	var old string
+	var linked bool
 	if runtime.GOOS == "windows" {
 		// tried once per download: a restart clicked again after a failed
 		// one doesn't start it again, which would have an antivirus that
@@ -928,24 +975,44 @@ func InstallBinaryAside(staged, exe string) (string, error) {
 			}
 			trialled.note(staged)
 		}
-		// A running .exe cannot be overwritten, but it can be moved aside.
-		// What the last update moved aside may still be running too (a
-		// `magpie serve` started before it), and can't be removed or
-		// replaced then: this one goes beside it, under a name of its own.
-		// The download is kept, for another try.
+		// A running .exe cannot be overwritten, but it can be given a
+		// second name and then replaced (keepAside). What the last update
+		// kept aside may still be running too (a `magpie serve` started
+		// before it), and can't be removed or replaced then: this one goes
+		// beside it, under a name of its own. The download is kept, for
+		// another try.
 		RemoveOld(exe)
 		var err error
-		if old, err = moveAside(exe); err != nil {
+		if old, linked, err = keepAside(exe); err != nil {
 			return "", err
 		}
 	}
-	if err := moveIn(staged, exe); err != nil {
+	err := moveIn(staged, exe)
+	if err != nil && linked && !heldOpen(err) {
+		// the download isn't held, so it is exe that Windows won't have
+		// replaced: another program has it open, or this Windows won't
+		// replace a running program even under a second name. It goes
+		// aside and the new version in after, as before keepAside, which
+		// waits out a hold on exe.
+		log.Printf("update: %s couldn't be replaced in place (%v); moving it aside", filepath.Base(exe), err)
+		removeFile(old)
+		linked = false
+		if old, err = moveAside(exe); err != nil {
+			return "", err
+		}
+		err = moveIn(staged, exe)
+	}
+	if err != nil {
 		if heldOpen(err) {
 			// the reason and what to do, shown as is in the version row
 			// and the Update pill's tooltip, without the paths
 			err = &saidError{fmt.Sprintf("couldn't put the new version in place of %s: another program still has the download open (often an antivirus checking it): let magpie through it and restart to update again, or download the new version and put it in place of this one", filepath.Base(exe)), err}
 		}
-		if old != "" {
+		if linked {
+			// exe never left its place: only its second name goes (or,
+			// held, is cleared by the next start's RemoveOld)
+			removeFile(old)
+		} else if old != "" {
 			if restoreErr := moveIn(old, exe); restoreErr != nil {
 				return "", errors.Join(err, fmt.Errorf("couldn't restore %s from %s: %w", filepath.Base(exe), old, restoreErr))
 			}
@@ -969,8 +1036,19 @@ type saidError struct {
 func (e *saidError) Error() string { return e.said }
 func (e *saidError) Unwrap() error { return e.err }
 
-// renameFile is os.Rename; tests make it fail.
-var renameFile = os.Rename
+// The steps of a swap, one call each, for tests to fail them or stop
+// between them as a power cut or a forced shutdown does: renameFile is
+// os.Rename, linkFile os.Link, replaceStep replaceFile (one rename over
+// what is there, on disk when it returns) and swapStep swapFiles.
+var (
+	renameFile  = os.Rename
+	linkFile    = os.Link
+	replaceStep = replaceFile
+	swapStep    = swapFiles
+)
+
+// errNoSwap is a volume that can't trade two names in one step.
+var errNoSwap = errors.New("this volume can't swap two files in one step")
 
 // asideWaits are the pauses between tries at moving the running exe aside:
 // an antivirus scanning it or a sync client (OneDrive) reading it holds it
@@ -1071,7 +1149,7 @@ const (
 func moveIn(from, exe string) error {
 	start := time.Now()
 	for i := 0; ; i++ {
-		err := os.Rename(from, exe)
+		err := replaceStep(from, exe)
 		if err == nil || !waitHeld(i, err, start, heldOpen(err)) {
 			return err
 		}
@@ -1082,6 +1160,44 @@ func moveIn(from, exe string) error {
 // open.
 func heldOpen(err error) bool {
 	return errors.Is(err, errSharingViolation) || errors.Is(err, errLockViolation)
+}
+
+// keepAside keeps the running exe under a name of its own (oldName) for
+// RelaunchBinary to put back should the new version not start, and for
+// RemoveOld to clear once it has exited, with linked true when exe is
+// still in its place.
+//
+// It is a second name of the same file, a hard link, which Windows makes
+// for a running program, and moveIn then puts the new version over exe in
+// one rename that Windows allows once the running program has another
+// name. exe is never missing. It was moved aside (moveAside) and the new
+// one moved in after, and a magpie ended between the two, which Windows
+// does to what still runs at a shutdown, left no magpie.exe for the next
+// login to start: only magpie.exe.old and the download (xiaoyuZorro on X,
+// a work computer shut down every evening). moveIn waits up to heldFor
+// for an antivirus that holds the download, which it does right after
+// the trial start (#2272), so that gap was seconds long.
+//
+// A volume with no hard links (FAT, exFAT, some shares) moves it aside
+// as before.
+func keepAside(exe string) (string, bool, error) {
+	var err error
+	start := time.Now()
+	for i := 0; ; i++ {
+		old := oldName(exe)
+		if err = linkFile(exe, old); err == nil {
+			return old, true, nil
+		}
+		if !waitHeld(i, err, start, heldOpen(err)) {
+			break
+		}
+	}
+	if heldOpen(err) || errors.Is(err, fs.ErrNotExist) {
+		return "", false, asideError(exe, err)
+	}
+	log.Printf("update: no second name for %s (%v); moving it aside", filepath.Base(exe), err)
+	old, err := moveAside(exe)
+	return old, false, err
 }
 
 // moveAside moves the running exe out of the way of the new version, under
@@ -1104,6 +1220,11 @@ func moveAside(exe string) (string, error) {
 			break
 		}
 	}
+	return "", asideError(exe, err)
+}
+
+// asideError is why exe couldn't be kept aside, and what to do.
+func asideError(exe string, err error) error {
 	why := err.Error()
 	var le *os.LinkError
 	if errors.As(err, &le) {
@@ -1118,7 +1239,7 @@ func moveAside(exe string) (string, error) {
 	default:
 		hint = "download the new version and put it in place of this one"
 	}
-	return "", fmt.Errorf("couldn't move %s aside to put the new version in: %s; %s", filepath.Base(exe), strings.TrimRight(why, ". 。"), hint)
+	return fmt.Errorf("couldn't move %s aside to put the new version in: %s; %s", filepath.Base(exe), strings.TrimRight(why, ". 。"), hint)
 }
 
 // oldName is where a running exe is moved aside to: exe.old, or when
@@ -1134,9 +1255,11 @@ func oldName(exe string) string {
 }
 
 // RemoveOld removes what earlier updates moved aside of exe, those no
-// longer running.
+// longer running, and a new version that didn't start (putBack's
+// exe.blocked).
 func RemoveOld(exe string) {
 	os.Remove(exe + ".old")
+	os.Remove(exe + ".blocked")
 	olds, _ := filepath.Glob(exe + ".old-*")
 	for _, o := range olds {
 		os.Remove(o)
@@ -1192,12 +1315,22 @@ func fileHash(path string) string {
 }
 
 // InstallBinaryAsAdmin is InstallBinary with the administrator's password.
+// The download, in magpie's cache, is copied in beside exe first and then
+// renamed over it: a mv from another volume is a copy onto exe, which a
+// magpie ended part way left half there.
 func InstallBinaryAsAdmin(staged, exe string) error {
-	err := asAdmin("mv -f " + shellQuote(staged) + " " + shellQuote(exe))
-	if err != nil && !errors.Is(err, ErrCanceled) {
+	err := asAdmin(adminSwapScript(staged, exe))
+	if !errors.Is(err, ErrCanceled) {
 		os.Remove(staged)
 	}
 	return err
+}
+
+// adminSwapScript is InstallBinaryAsAdmin's shell script.
+func adminSwapScript(staged, exe string) string {
+	s, e := shellQuote(staged), shellQuote(exe)
+	t := shellQuote(filepath.Join(filepath.Dir(exe), "."+filepath.Base(exe)+".magpie-update"))
+	return "cp -f " + s + " " + t + " && chmod 755 " + t + " && sync && mv -f " + t + " " + e + " || { rm -f " + t + "; exit 1; }"
 }
 
 // RelaunchBinary starts exe again: with its window on view when window is
@@ -1299,6 +1432,10 @@ func download(ctx context.Context, a Asset, path string) error {
 	if a.SHA256 == "" {
 		return errors.New("the release lists no checksum for " + filepath.Base(path))
 	}
+	// a file another magpie pushed to this one (push.go), and nothing else
+	if p, ok := ctx.Value(pushedKey{}).(pushedFile); ok {
+		return takePushed(ctx, p, a, path)
+	}
 	// the attestation of the signed checksum, before the bytes are fetched
 	if err := attestedFile(ctx, a, filepath.Base(path)); err != nil {
 		return err
@@ -1308,9 +1445,14 @@ func download(ctx context.Context, a Asset, path string) error {
 	if err := clearFile(path); err != nil {
 		return err
 	}
+	// another magpie this one uses, when it has the file (upstream.go):
+	// its bytes are checked against the same signed checksum
+	if fromUpstream(ctx, a, path) {
+		return nil
+	}
 	var err error
-	// the tries go to a's own address, then, once it answered busy
-	// (which trying it again didn't get past on 2026-11-08) or for the
+	// the tries go to a's own address, then, once it answered busy,
+	// timed out, stalled or couldn't be resolved, or for the
 	// last tries after connections that broke, to the routes after it:
 	// github.com's address of a file the feed names elsewhere (GitHub,
 	// through the user's mirror when one is set), then GitHub's API
@@ -1343,6 +1485,11 @@ func download(ctx context.Context, a Asset, path string) error {
 		if viaAPI {
 			tctx = withAPIRoute(ctx)
 		}
+		// Probe only on the first automatic site attempt. Keep pinned
+		// sources, explicit mirrors and every subsequent retry as they are.
+		if try != 0 || !toGitHub || !toAPI {
+			on.GitHub = ""
+		}
 		if err = fetch(tctx, on, path); err == nil || ctx.Err() != nil || !Network(err) {
 			break
 		}
@@ -1353,7 +1500,7 @@ func download(ctx context.Context, a Asset, path string) error {
 		if toAPI {
 			left++
 		}
-		if left > 0 && (busyErr(err) || try >= len(retryWaits)-left) {
+		if left > 0 && (errors.Is(err, errFasterRoute) || leaveRoute(err) || try >= len(retryWaits)-left) {
 			if toGitHub {
 				toGitHub = false
 				before = append(before, fmt.Sprintf("%v (from %s)", err, hostOf(on.URL)))
@@ -1392,6 +1539,14 @@ func download(ctx context.Context, a Asset, path string) error {
 // removeFile is os.Remove; tests have it fail as a file another program
 // holds open does on Windows.
 var removeFile = os.Remove
+
+// leaveRoute skips repeated waits for an unreachable host. A connection
+// cut short (unexpected EOF) still gets its HTTP/1.1 retry at the same host.
+func leaveRoute(err error) bool {
+	var e net.Error
+	return busyErr(err) || errors.Is(err, errStalled) || errors.As(err, new(*net.DNSError)) ||
+		(errors.As(err, &e) && e.Timeout())
+}
 
 // clearFile removes what an earlier download left at path, nil when
 // nothing is there. One that can't go is an error that says why, never
@@ -1579,6 +1734,9 @@ func fetch(ctx context.Context, a Asset, path string) error {
 	// disk) is not, and isn't tried again
 	idle.Reset(stallAfter)
 	in := &readErr{r: res.Body, idle: idle}
+	if a.GitHub != "" && a.Size-have >= 4<<20 {
+		in.r = &slowBody{Reader: res.Body, ctx: tctx, idle: idle, url: a.GitHub, size: a.Size, done: have, start: time.Now()}
+	}
 	var body io.Reader = in
 	if report, ok := ctx.Value(progressKey{}).(func(done, total int64)); ok {
 		total := res.ContentLength
@@ -1591,6 +1749,12 @@ func fetch(ctx context.Context, a Asset, path string) error {
 		report(have, max(total, 0))
 	}
 	_, err = io.Copy(f, body)
+	if err == nil {
+		// on disk before it is checked and put in: a power cut just after
+		// the swap would otherwise find the name of a program whose bytes
+		// were never written
+		err = f.Sync()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

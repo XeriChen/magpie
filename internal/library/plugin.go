@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -89,6 +88,9 @@ type Plugin struct {
 	// this one fetches it from, hasn't been fetched here yet: it was
 	// synced in and the fetch failed (plugin_carry.go). Update tries again
 	Pending bool `json:"pending,omitempty"`
+	// Hash is the hash of its own files as fetched (pluginHash): a check
+	// compares its source's with it (plugin_check.go)
+	Hash string `json:"hash,omitempty"`
 }
 
 // PluginLeft is a part of a plugin that wasn't carried.
@@ -274,8 +276,9 @@ func isPlugin(dir string) bool {
 // ${CLAUDE_PLUGIN_ROOT} in its parts is replaced with that folder.
 func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error) {
 	man := map[string]any{}
+	claudeMan, codexMan := false, false
 	if m, err := readJSONFile(filepath.Join(dir, ".claude-plugin", "plugin.json")); err == nil {
-		man = m
+		man, claudeMan = m, true
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 	// part is carried once. Its hooks are read apart below: they are Codex's.
 	var codexHooks any
 	if cx, err := readJSONFile(filepath.Join(dir, ".codex-plugin", "plugin.json")); err == nil {
-		codexHooks = cx["hooks"]
+		codexMan, codexHooks = true, cx["hooks"]
 		for k, v := range cx {
 			if _, ok := man[k]; !ok && k != "hooks" {
 				man[k] = v
@@ -449,8 +452,23 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 	}
 
 	// hooks
+	// A plugin with Codex's manifest and not Claude Code's is Codex's, and
+	// its hooks are read as Codex reads them (codex-rs core-plugins,
+	// load_plugin_hooks): the ones its manifest names, else
+	// hooks/hooks.json, each as Codex's own and none also as a portable
+	// hook. Read both ways, every hook of Nowledge Mem's Codex plugin ran
+	// twice in Codex (@x_czyt on X).
+	defaultHooks := filepath.Join(dir, "hooks", "hooks.json")
+	codexOnly := codexMan && !claudeMan
+	if codexOnly && codexHooks == nil {
+		if _, err := os.Stat(defaultHooks); err == nil {
+			codexHooks = "./hooks/hooks.json"
+		}
+	}
 	var hookDocs []map[string]any
-	if m, err := readJSONFile(filepath.Join(dir, "hooks", "hooks.json")); err == nil {
+	if codexOnly {
+		// read below, as Codex's
+	} else if m, err := readJSONFile(defaultHooks); err == nil {
 		hookDocs = append(hookDocs, m)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		leave("hooks/hooks.json", err.Error())
@@ -485,6 +503,11 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 			d, ok := inside(dir, x)
 			if !ok {
 				leave(x, "the path leaves the plugin's folder")
+				continue
+			}
+			if !codexOnly && filepath.Clean(d) == defaultHooks {
+				// Claude Code's manifest has it read as portable hooks
+				// already, which Codex is given too: not twice
 				continue
 			}
 			m, err := readJSONFile(d)
@@ -546,11 +569,16 @@ func isDirLink(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
+var (
+	subagentSlugRe = lazyre.New(`[^a-z0-9]+`)
+	quoteRootRe    = lazyre.New(`(["']?)(\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT)([^\s"']*)`)
+)
+
 // subagentName is the name a subagent goes by in every agent: lowercase
 // letters, digits and -.
 func subagentName(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(s, "-"), "-")
+	s = strings.Trim(subagentSlugRe.ReplaceAllString(s, "-"), "-")
 	if len(s) > 50 {
 		s = strings.Trim(s[:50], "-")
 	}
@@ -666,6 +694,17 @@ func serversOf(doc map[string]any, sub func(string) string) ([]*Server, []Plugin
 			return out
 		}
 		s.Env, s.Headers = strMap(e["env"]), strMap(e["headers"])
+		// a Codex plugin's .mcp.json is in Codex's own config's shape
+		// (codex-rs codex-mcp plugin_config), its headers http_headers:
+		// Nowledge Mem's names the app it serves (APP: Codex)
+		for h, v := range strMap(e["http_headers"]) {
+			if s.Headers == nil {
+				s.Headers = map[string]string{}
+			}
+			if _, ok := s.Headers[h]; !ok {
+				s.Headers[h] = v
+			}
+		}
 		if err := s.check(); err != nil {
 			left = append(left, PluginLeft{What: "MCP server " + k, Why: err.Error()})
 			continue
@@ -741,7 +780,14 @@ func plHooksOfAgent(doc map[string]any, bundle, root string, sub func(string) st
 					left = append(left, PluginLeft{What: ev + " hook", Why: "a hook of type " + t + " isn't a command: agents take commands only"})
 					continue
 				}
-				cmd := sub(quoteRoot(pluginEnvRefs(plStr(hm["command"]), bundle), root))
+				raw := plStr(hm["command"])
+				if w := plStr(hm["commandWindows"]); agent == "codex" && cmdOS == "windows" && w != "" {
+					// Codex runs a hook's commandWindows on Windows
+					// (codex-rs hooks discovery), and the library's
+					// hook has one command: the one Codex would run here
+					raw = w
+				}
+				cmd := sub(quoteRoot(pluginEnvRefs(raw, bundle), root))
 				if cmd == "" {
 					continue
 				}
@@ -882,8 +928,7 @@ func quoteRoot(cmd, root string) string {
 	if !strings.ContainsAny(root, " \t") {
 		return cmd
 	}
-	re := regexp.MustCompile(`(["']?)(\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT)([^\s"']*)`)
-	return re.ReplaceAllStringFunc(cmd, func(s string) string {
+	return quoteRootRe.ReplaceAllStringFunc(cmd, func(s string) string {
 		if s[0] == '"' || s[0] == '\'' {
 			return s
 		}
@@ -954,11 +999,14 @@ func resolvePluginRoot(input string) (root, tmp string, err error) {
 			dir = filepath.Dir(dir)
 			if filepath.Base(dir) == ".claude-plugin" || filepath.Base(dir) == ".codex-plugin" {
 				dir = filepath.Dir(dir)
+			} else if filepath.Base(dir) == "plugins" && filepath.Base(filepath.Dir(dir)) == ".agents" {
+				// Codex's .agents/plugins/marketplace.json
+				dir = filepath.Dir(filepath.Dir(dir))
 			}
 		}
 		return dir, "", nil
 	}
-	root, tmp, _, err = fetchSourceRoot(input)
+	root, tmp, _, _, err = fetchSourceRoot(input)
 	if err != nil {
 		return "", "", err
 	}
@@ -971,33 +1019,36 @@ func resolvePluginRoot(input string) (root, tmp string, err error) {
 
 // fetchSourceRoot downloads the GitHub or git repository input names, whole,
 // and gives back the folder or file in it the link points to, the download
-// to remove after, and the repository with the path in it.
-func fetchSourceRoot(input string) (root, tmp string, src Source, err error) {
+// to remove after, and the repository with the path in it. A git
+// repository too big to fetch whole is fetched only for that folder;
+// skillsOnly is a GitHub one of which only the skills' folders were
+// (fetchFolder).
+func fetchSourceRoot(input string) (root, tmp string, src Source, skillsOnly bool, err error) {
 	sweepStaleDownloads()
 	src, ok := githubSource(input)
 	if !ok {
 		if src, ok, err = gitSource(input); err != nil {
-			return "", "", Source{}, err
+			return "", "", Source{}, false, err
 		} else if !ok {
-			return "", "", Source{}, errors.New("that's neither a git repository's link (GitHub, GitLab or another host) nor a folder's full path")
+			return "", "", Source{}, false, errors.New("that's neither a git repository's link (GitHub, GitLab or another host) nor a folder's full path")
 		}
 	}
 	path := src.Path
 	src.Path = ""
-	tmp, err = fetch(src)
+	tmp, skillsOnly, err = fetchFolder(src, path)
 	if err != nil {
-		return "", "", Source{}, userLeftOut(input, err)
+		return "", "", Source{}, false, userLeftOut(input, err)
 	}
 	src.Path = path
 	if path == "" {
-		return tmp, tmp, src, nil
+		return tmp, tmp, src, skillsOnly, nil
 	}
 	sub, ok := inside(tmp, path)
 	if _, err := os.Stat(sub); !ok || err != nil {
 		os.RemoveAll(tmp)
-		return "", "", Source{}, fmt.Errorf("%s has no folder %s", src.Repo, path)
+		return "", "", Source{}, false, fmt.Errorf("%s has no folder %s", src.Repo, path)
 	}
-	return sub, tmp, src, nil
+	return sub, tmp, src, skillsOnly, nil
 }
 
 // rootName is the name a plugin at root goes by when nothing in it names it:
@@ -1036,7 +1087,16 @@ func findPlugins(root, hint string) (*PluginProbe, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if mk == nil {
+	// Codex's marketplace (codex plugin marketplace add): the plugins Codex
+	// installs from the repository, each a folder with Codex's manifest.
+	// Nowledge Mem's Codex docs name its repository, whose Claude Code
+	// marketplace lists the Claude Code plugin under the same name (@x_czyt
+	// on X)
+	cx, err := readJSONFile(filepath.Join(root, ".agents", "plugins", "marketplace.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if mk == nil && cx == nil {
 		pl, err := readPlugin(root, hint, "", nil)
 		if err != nil {
 			return nil, err
@@ -1044,56 +1104,91 @@ func findPlugins(root, hint string) (*PluginProbe, error) {
 		p.Candidates = append(p.Candidates, candidateOf(pl, root, nil))
 		return p, nil
 	}
-	p.Marketplace = plStr(mk["name"])
-	pluginRoot := ""
-	if md, ok := mk["metadata"].(map[string]any); ok {
-		pluginRoot = plStr(md["pluginRoot"])
+	if mk != nil {
+		p.Marketplace = plStr(mk["name"])
+		pluginRoot := ""
+		if md, ok := mk["metadata"].(map[string]any); ok {
+			pluginRoot = plStr(md["pluginRoot"])
+		}
+		entries, _ := mk["plugins"].([]any)
+		for _, e := range entries {
+			em, _ := e.(map[string]any)
+			if em == nil || pluginSlug(plStr(em["name"])) == "" {
+				continue
+			}
+			p.Candidates = append(p.Candidates, marketCandidate(root, pluginRoot, pluginSlug(plStr(em["name"])), em))
+		}
+	} else {
+		p.Marketplace = plStr(cx["name"])
 	}
-	entries, _ := mk["plugins"].([]any)
+	entries, _ := cx["plugins"].([]any)
 	for _, e := range entries {
 		em, _ := e.(map[string]any)
-		if em == nil || pluginSlug(plStr(em["name"])) == "" {
+		name := pluginSlug(plStr(em["name"]))
+		if name == "" {
 			continue
 		}
-		over := map[string]any{}
-		for _, k := range []string{"description", "version", "skills", "agents", "hooks", "mcpServers"} {
-			if v, ok := em[k]; ok {
-				over[k] = v
-			}
+		if pol, _ := em["policy"].(map[string]any); plStr(pol["installation"]) == "NOT_AVAILABLE" {
+			continue // Codex doesn't offer it either
 		}
-		c := PluginCandidate{Name: pluginSlug(plStr(em["name"])), Description: strings.Join(strings.Fields(plStr(em["description"])), " "), Version: plStr(em["version"]), over: over}
-		switch s := em["source"].(type) {
-		case string:
-			d, ok := inside(root, filepath.Join(pluginRoot, s))
-			if !ok {
-				c.Left = []PluginLeft{{What: c.Name, Why: "its source leaves the marketplace's folder"}}
-				break
-			}
-			if pl, err := readPlugin(d, c.Name, "", over); err == nil {
-				c2 := candidateOf(pl, d, over)
-				c2.Name = c.Name
-				c = c2
-			} else {
-				c.Left = []PluginLeft{{What: c.Name, Why: err.Error()}}
-			}
-			c.dir = d
-		case map[string]any:
-			src, why := marketSource(s)
-			if why != "" {
-				c.Left = []PluginLeft{{What: c.Name, Why: why}}
-				break
-			}
-			c.Remote, c.src, c.path = true, &src, plStr(s["path"])
-		default:
-			c.Left = []PluginLeft{{What: c.Name, Why: "it has no source"}}
+		// Codex's plugin of a name Claude Code's marketplace lists too is
+		// its own plugin, with its own hooks: both are offered, Codex's as
+		// <name>-codex
+		if slices.ContainsFunc(p.Candidates, func(c PluginCandidate) bool { return c.Name == name }) {
+			name += "-codex"
 		}
-		c.over = over
-		p.Candidates = append(p.Candidates, c)
+		// a local source is a folder of the repository's, as Claude Code's
+		// string source is
+		if src, _ := em["source"].(map[string]any); plStr(src["source"]) == "local" {
+			em = maps.Clone(em)
+			em["source"] = plStr(src["path"])
+		}
+		p.Candidates = append(p.Candidates, marketCandidate(root, "", name, em))
 	}
 	if len(p.Candidates) == 0 {
 		return nil, errors.New("the marketplace lists no plugins")
 	}
 	return p, nil
+}
+
+// marketCandidate is a marketplace's entry em, the plugin named name: its
+// parts counted when it is in the marketplace's folder (under pluginRoot),
+// or where it is fetched from.
+func marketCandidate(root, pluginRoot, name string, em map[string]any) PluginCandidate {
+	over := map[string]any{}
+	for _, k := range []string{"description", "version", "skills", "agents", "hooks", "mcpServers"} {
+		if v, ok := em[k]; ok {
+			over[k] = v
+		}
+	}
+	c := PluginCandidate{Name: name, Description: strings.Join(strings.Fields(plStr(em["description"])), " "), Version: plStr(em["version"]), over: over}
+	switch s := em["source"].(type) {
+	case string:
+		d, ok := inside(root, filepath.Join(pluginRoot, s))
+		if !ok {
+			c.Left = []PluginLeft{{What: c.Name, Why: "its source leaves the marketplace's folder"}}
+			break
+		}
+		if pl, err := readPlugin(d, c.Name, "", over); err == nil {
+			c2 := candidateOf(pl, d, over)
+			c2.Name = c.Name
+			c = c2
+		} else {
+			c.Left = []PluginLeft{{What: c.Name, Why: err.Error()}}
+		}
+		c.dir = d
+	case map[string]any:
+		src, why := marketSource(s)
+		if why != "" {
+			c.Left = []PluginLeft{{What: c.Name, Why: why}}
+			break
+		}
+		c.Remote, c.src, c.path = true, &src, plStr(s["path"])
+	default:
+		c.Left = []PluginLeft{{What: c.Name, Why: "it has no source"}}
+	}
+	c.over = over
+	return c
 }
 
 // marketSource is where a marketplace entry's plugin is fetched from.
@@ -1256,7 +1351,7 @@ func installPlugins(p *PluginProbe, input string, names, agents []string, as str
 	for _, c := range picked {
 		d := c.dir
 		if c.Remote {
-			tmp, err := fetch(*c.src)
+			tmp, _, err := fetchFolder(*c.src, c.path)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", c.Name, err)
 			}
@@ -1282,18 +1377,27 @@ func installPlugins(p *PluginProbe, input string, names, agents []string, as str
 		}
 		ones = append(ones, one{c, pl, d})
 	}
-	var done []string
+	var done, current []string
 	var skipped []Problem
 	res, err := change(func(l *Library) error {
-		done, skipped = nil, nil
+		done, current, skipped = nil, nil, nil
 		for _, o := range ones {
 			pick := ""
 			if len(p.Candidates) > 1 {
 				pick = o.pl.name
 			}
+			was := ""
+			if b := l.plugin(o.pl.name); b != nil {
+				was = b.Hash
+			}
 			sk, err := installPlugin(l, o.pl, o.d, input, pick, agents)
 			if err != nil {
 				return fmt.Errorf("%s: %w", o.pl.name, err)
+			}
+			// fetched again with the files it had: an update that found
+			// nothing new says so
+			if b := l.plugin(o.pl.name); b != nil && was != "" && b.Hash == was {
+				current = append(current, o.pl.name)
 			}
 			skipped = append(skipped, sk...)
 			done = append(done, o.pl.name)
@@ -1301,7 +1405,12 @@ func installPlugins(p *PluginProbe, input string, names, agents []string, as str
 		return nil
 	})
 	if res != nil {
-		res.Installed, res.Skipped = done, skipped
+		res.Installed, res.Skipped, res.Current = done, skipped, current
+	}
+	if err == nil {
+		for _, n := range done {
+			forgetPluginCheck(n)
+		}
 	}
 	return res, err
 }
@@ -1357,7 +1466,7 @@ func installPlugin(l *Library, pl *plLoaded, dir, input, pick string, agents []s
 	}
 	b := &Plugin{Name: pl.name, Description: pl.description, Version: pl.version, Source: input, Pick: pick,
 		Agents: orNone(slices.Compact(slices.Sorted(slices.Values(agents)))), Installed: time.Now().Format(time.RFC3339),
-		Extensions: pl.extensions, Commands: pl.commands}
+		Extensions: pl.extensions, Commands: pl.commands, Hash: pluginHash(dir)}
 	b.SkillNames, b.MCPNames = map[string][]string{}, map[string][]string{}
 	if old != nil {
 		b.Agents, b.Off = old.Agents, old.Off
@@ -1694,6 +1803,7 @@ func RemovePlugin(name string) (*Result, error) {
 	})
 	if err == nil {
 		os.RemoveAll(pluginDir(name))
+		forgetPluginCheck(name)
 	}
 	return res, err
 }
@@ -1758,15 +1868,23 @@ type PluginView struct {
 	// while it is given to Claude Code too: magpie gives Claude Code none
 	// of its parts (claude_native_overlap.go)
 	ClaudeNative string `json:"claudeNative,omitempty"`
+	// Native are the agents magpie installed it in as a plugin of their
+	// own, whole (plugin_native.go)
+	Native []string `json:"native,omitempty"`
+	// Check is what the last check for updates found of it
+	// (plugin_check.go)
+	Check *PluginCheck `json:"check,omitempty"`
 }
 
 func (l *Library) pluginsView() []PluginView {
 	out := []PluginView{}
 	natives := l.claudeNatives("")
+	given := nativeGiven()
 	for _, b := range l.Plugins {
-		v := PluginView{Plugin: b, Dir: pluginDir(b.Name)}
-		if slices.Contains(b.Agents, "claude") {
-			v.ClaudeNative = natives[b.Name]
+		v := PluginView{Plugin: b, Dir: pluginDir(b.Name), Check: lastPluginCheck(b.Name), Native: given[b.Name]}
+		if id := natives[b.Name]; slices.Contains(b.Agents, "claude") && !strings.HasSuffix(id, "@"+nativeMarket) {
+			// magpie's own install of it is Native's
+			v.ClaudeNative = id
 		}
 		// the parts the user took out one by one aren't listed as its
 		c := *b

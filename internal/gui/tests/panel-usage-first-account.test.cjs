@@ -58,7 +58,7 @@ function server(lang, w, log) {
     // Codex is connected, so the Agents tab has no account line to load the list for
     if (url.pathname === "/api/state") return json({ agents: [{ id: "codex", name: "Codex", icon: "generic", path: "/fixture/codex", source: "chatgpt", wired: true, fields: [] }], profiles: [], settings });
     if (url.pathname === "/api/agents/cli" && req.method() === "GET") return json({ agents: {}, pending: false });
-    if (url.pathname === "/api/agents/install") return json([]);
+    if (url.pathname === "/api/agents/install") return json({ agents: [], packageManager: "npm" });
     if (url.pathname === "/api/usage/quotas") return json(quotas());
     if (url.pathname === "/api/usage/quotas/history") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [] });
@@ -169,7 +169,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           for (let i = 0; i < 100 && !log.some((x) => x.startsWith("/api/login/switch")); i++) await page.waitForTimeout(20);
           const sw = log.filter((x) => x.startsWith("/api/login/switch"));
           assert.equal(sw.length, 1, `switches: ${log}`);
-          assert.deepEqual(JSON.parse(sw[0].slice(sw[0].indexOf(" ") + 1)), { agent: "codex", user: "c@example.com" });
+          assert.deepEqual(JSON.parse(sw[0].slice(sw[0].indexOf(" ") + 1)), { agent: "codex", user: "c@example.com", first: true });
           await said(page, await tr(K.signed, { agent: "Codex", user: "c@example.com" }));
           // the menu ticks the new first
           await pick.click();

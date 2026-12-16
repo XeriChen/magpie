@@ -27,8 +27,12 @@ type Transcript struct {
 	// part of a long session counts its turns against (TurnsOf)
 	Turns       int `json:"turns,omitempty"`
 	TurnsBefore int `json:"turnsBefore,omitempty"`
-	size        int // characters of Parts' text, kept up as they are added
-	whole       bool
+	// Tail is, for a gateway session (GatewayTranscriptAfter), its read
+	// stopped at transcriptMax: a read from Next gives more. Its Cut
+	// also says turns were dropped before the ones kept.
+	Tail  bool `json:"-"`
+	size  int  // characters of Parts' text, kept up as they are added
+	whole bool
 }
 
 // Next is the number of the message a read of the rest starts at (as
@@ -52,7 +56,7 @@ var ErrNoTranscript = errors.New("this agent's conversations can't be shown")
 // transcript.
 func HasTranscript(agent string) bool {
 	switch agent {
-	case "claude", "qoder", "qoder-cn", "codex", "pi", "raft", "cindy", "omp", "cursor", "opencode", "kimi", "agy", "antigravity", "openmausbot", "catpaw", "dim", "liveagent", "workbuddy", "workbuddy-ai", "codebuddy", "hermes":
+	case "claude", "qoder", "qoder-cn", "codex", "pi", "raft", "cindy", "stepcode", "omp", "cursor", "opencode", "zcode", "kimi", "agy", "antigravity", "openmausbot", "catpaw", "dim", "liveagent", "kirocrew", "workbuddy", "workbuddy-ai", "codebuddy", "hermes", "devin", "grok", "minimax-code":
 		return true
 	}
 	return false
@@ -250,11 +254,13 @@ func readTranscriptOf(s Session, keep func([]byte) bool, add func(bool, Part) bo
 	switch s.Agent {
 	case "opencode":
 		return openCodeTranscript(s, add)
+	case "zcode":
+		return openCodeTranscriptOf("zcode", s, add)
 	case "cursor":
 		return cursorTranscript(s.Path, add)
 	case "codex":
 		return codexContentOf(whole, keep, add)
-	case "pi", "raft", "cindy", "omp":
+	case "pi", "raft", "cindy", "stepcode", "omp":
 		return piTranscript(s.Path, add)
 	case "kimi":
 		return kimiTranscript(s.Path, keep, add)
@@ -272,8 +278,18 @@ func readTranscriptOf(s Session, keep func([]byte) bool, add func(bool, Part) bo
 		return dimTranscript(s, add)
 	case "liveagent":
 		return liveagentTranscript(s.Path, add)
+	case "kirocrew":
+		return kiroCrewTranscript(s.Path, keep, add)
+	case "devin":
+		return devinTranscript(s.Path, add)
+	case "minimax-code":
+		return minimaxTranscript(s.Path, add)
 	case "workbuddy", "workbuddy-ai", "codebuddy":
 		return wbTranscript(s.Path, add)
+	case "grok":
+		// Grok Build streams a message in chunks, so the words searched for
+		// can be spread over more than one updates line
+		return grokTranscript(s.Path, nil, add)
 	default:
 		if s.BranchOf != "" && keep == nil {
 			return branchTranscript(s, add)

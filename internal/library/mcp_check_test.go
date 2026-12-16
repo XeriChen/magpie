@@ -62,6 +62,18 @@ func TestFakeMCPServer(t *testing.T) {
 		mode = "ok"
 	}
 	switch mode {
+	case "refuse":
+		// a server that turns initialize down and exits at once, its
+		// reply the last thing it writes
+		sc := bufio.NewScanner(os.Stdin)
+		sc.Scan()
+		var m struct {
+			ID json.RawMessage `json:"id"`
+		}
+		json.Unmarshal(sc.Bytes(), &m)
+		fmt.Printf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"bad token"}}`+"\n", m.ID)
+		fmt.Fprintln(os.Stderr, "giving up")
+		os.Exit(4)
 	case "sleep":
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -83,6 +95,11 @@ func TestFakeMCPServer(t *testing.T) {
 	if want, ok := os.LookupEnv("MAGPIE_FAKE_MCP_WANT"); ok && os.Getenv("MAGPIE_FAKE_MCP_TOKEN") != want {
 		fmt.Fprintf(os.Stderr, "Error: bad token %q\n", os.Getenv("MAGPIE_FAKE_MCP_TOKEN"))
 		os.Exit(4)
+	}
+	// MAGPIE_FAKE_MCP_STATELESS: one of MCP 2026-07-28 alone, which has
+	// no initialize (mcp_modern_test.go)
+	if os.Getenv("MAGPIE_FAKE_MCP_STATELESS") != "" {
+		fakeModernStdio()
 	}
 	// ok: a log line on stdout first, as some servers write
 	fmt.Println("server starting on stdio")
@@ -177,18 +194,6 @@ func TestFakeMCPServer(t *testing.T) {
 		case "initialize":
 			if f := os.Getenv("MAGPIE_FAKE_MCP_CAPS"); f != "" {
 				os.WriteFile(f, m.Params.Capabilities, 0o644)
-			}
-			// MAGPIE_FAKE_MCP_STATELESS: NVIDIA Nsight Graphics 2026.4's
-			// ngfx-mcp, which takes 2026-07-28 alone and has no initialize
-			// at any version (#6137, its literal reply)
-			if os.Getenv("MAGPIE_FAKE_MCP_STATELESS") != "" {
-				if f := os.Getenv("MAGPIE_FAKE_MCP_ASKED"); f != "" {
-					fh, _ := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-					fmt.Fprintln(fh, m.Params.ProtocolVersion)
-					fh.Close()
-				}
-				fmt.Printf(`{"jsonrpc":"2.0","id":%d,"error":{"code":-32022,"message":"This MCP requires protocol 2026-07-28 and server/discover; initialize is unsupported.","data":{"requested":%q,"supported":["2026-07-28"]}}}`+"\n", *m.ID, m.Params.ProtocolVersion)
-				continue
 			}
 			// MAGPIE_FAKE_MCP_ONLY: the one version it takes, refusing the
 			// others as cpp-mcp does (mcp_version_test.go)
@@ -352,6 +357,32 @@ func TestCheckStdio(t *testing.T) {
 				}
 				t.Errorf("process %d still runs after the check", pid)
 			}
+		}
+	})
+}
+
+// A command server's reply written just before it exits is read, by the
+// check and the hub, though the read starts only after the server has
+// exited and been waited for: cmd.Wait closed a StdoutPipe under the read,
+// and the reply was lost, told as "exited" (#5652).
+func TestServerReplyReadAfterExit(t *testing.T) {
+	old := beforeServerRead
+	beforeServerRead = func(waited <-chan struct{}) { <-waited }
+	t.Cleanup(func() { beforeServerRead = old })
+	t.Run("check", func(t *testing.T) {
+		h := CheckServer(context.Background(), fakeStdio(t, "refuse", nil))
+		if h.Why != "protocol" || h.Detail != "initialize: bad token" {
+			t.Fatalf("got %+v, want initialize's error, bad token", h)
+		}
+	})
+	t.Run("hub", func(t *testing.T) {
+		hubSandbox(t)
+		c, err := dialHub(context.Background(), fakeStdio(t, "refuse", nil), func() {})
+		if err == nil {
+			c.close()
+		}
+		if err == nil || err.Error() != "initialize: bad token" {
+			t.Fatalf("got %v, want initialize's error, bad token", err)
 		}
 	})
 }

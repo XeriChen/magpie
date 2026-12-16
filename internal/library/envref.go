@@ -157,6 +157,16 @@ func (f *mcpFile) refsOf() envSyntax {
 		// url, headers, command, args and env, "" for an unset one
 		// (crates/atomcode-capabilities/src/mcp/config.rs expand_env_vars)
 		return envSyntax{refDollar, refDollar}
+	case fmtFx:
+		// fx expands ${NAME} and ${NAME:-default} in a server's command,
+		// args, env and headers as it loads mcp.json (not its url), and
+		// leaves out a server with one unset and no default, with a note
+		// (project_config.zig expandProfileConfigs, expandWorkspaceConfig)
+		return envSyntax{refDollar, refDollar}
+	case fmtFreehand:
+		// FreeHand takes ${NAME} in env and headers from the environment,
+		// an unset one as nothing (freehand/mcp.py expand)
+		return envSyntax{refDollar, refDollar}
 	case fmtHermes:
 		// Hermes reads ${NAME} (and ${env:NAME}) in config.yaml's
 		// mcp_servers, ~/.hermes/.env loaded first, and won't connect a
@@ -208,6 +218,8 @@ func (f *mcpFile) refsOf() envSyntax {
 	// and env on (kimi_cli/cli/__init__.py, fastmcp mcp_config.py). Cline's
 	// settings are plain strings (@cline/core 0.0.90). ZCode expands only
 	// its plugins' servers, not mcp.servers (zcode.cjs createTransport).
+	// Claude Science starts a local server with its env as written
+	// (claude-science 0.1.72's iCn and stdio launch: no ${...} expanded).
 	// TRAE CN hands both on as written: its workbench stringifies an env's
 	// values and expands no ${...} in mcp.json (2.3.105403).
 	// Zed hands a command its env and a url its headers as written
@@ -216,7 +228,9 @@ func (f *mcpFile) refsOf() envSyntax {
 	// Alma
 	// 0.4.164 JSON.parses mcp.json and hands a command its env and a url
 	// its headers as written (out/main/index.js createStdioTransport,
-	// connectRemoteServer). OpenClaw expands ${NAME} anywhere in
+	// connectRemoteServer). Juggler hands a command its own environment
+	// and env as written, and a url its headers (cmd/juggler/mcp
+	// manager.go, v0.8.5: no ${...} expanded). OpenClaw expands ${NAME} anywhere in
 	// openclaw.json as it loads it, but an unset or empty one fails the
 	// whole file, every setting with it (docs/gateway/configuration.md),
 	// so a server that references one isn't written there. Devin's docs name ${env:NAME} for OAuth

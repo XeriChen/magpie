@@ -199,3 +199,135 @@ func TestRelistedAlikeCountsTheSame(t *testing.T) {
 		}
 	}
 }
+
+// A file that went while its agent's calls were read by an older parser
+// (magpie updated since, callParseVersions raised, before a sweep saw it
+// gone: Claude Code's cleanup runs when it starts, magpie's sweep when
+// something reads the calls) keeps what that parser read. Its shard was
+// the only record of it, and it was swept away unread, so Usage's All
+// went down by the file's calls (maoye_eth on X).
+func TestGoneFileKeepsItsCallsAcrossAParseRaise(t *testing.T) {
+	for _, tc := range []struct {
+		agent string
+		path  func(claude, codex string) string
+	}{
+		{"claude", func(claude, _ string) string {
+			return filepath.Join(claude, "projects", "-work-app", mgCC+".jsonl")
+		}},
+		{"codex", func(_, codex string) string { return mgCXRollout(codex) }},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			claude, codex := manageSetup(t)
+			Reset()
+			before := spentBy(tc.agent)
+			if before.calls == 0 {
+				t.Fatal("no calls to begin with")
+			}
+			was, had := callParseVersions[tc.agent]
+			t.Cleanup(func() {
+				if had {
+					callParseVersions[tc.agent] = was
+				} else {
+					delete(callParseVersions, tc.agent)
+				}
+			})
+			// magpie stops; the file goes; magpie starts again, updated
+			if err := os.Remove(tc.path(claude, codex)); err != nil {
+				t.Fatal(err)
+			}
+			callParseVersions[tc.agent] = was + 1
+			Reset()
+			if got := spentBy(tc.agent); got != before {
+				t.Fatalf("after the file went and the parser was raised: %+v, want %+v", got, before)
+			}
+			Reset()
+			if got := sourcesSpent(tc.agent); got != before {
+				t.Fatalf("read as sources: %+v, want %+v", got, before)
+			}
+		})
+	}
+}
+
+// A packed session gone whose calls can't be kept on a sweep (the kept
+// calls' folder can't be written) keeps its pack until a sweep keeps
+// them: the pack was swept at once, the only copy, and its calls were
+// gone from Usage for good (#9585, ManTouMT's test). Kept, they count
+// once, however many sweeps come after.
+func TestPackedUsageSurvivesFailedKeep(t *testing.T) {
+	claude, _ := manageSetup(t)
+	Reset()
+	t.Cleanup(Reset)
+	path := filepath.Join(claude, "projects", "-work-app", mgCC+".jsonl")
+	var src file
+	for _, f := range callSources() {
+		if f.path == path {
+			src = f
+			break
+		}
+	}
+	if src.path == "" {
+		t.Fatal("fixture was not listed")
+	}
+	ride := callsAlong(src, nil)
+	if ride == nil || !ride.claude {
+		t.Fatal("fixture did not use the Claude scan path")
+	}
+	if parseWith(src, nil, ride) == nil {
+		t.Fatal("fixture did not parse")
+	}
+	flushCallPack()
+	root := callCacheDir()
+	packs, err := filepath.Glob(filepath.Join(root, "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("want one pack, got %v (%v)", packs, err)
+	}
+	pack := packs[0]
+	if _, err := os.Stat(callCachePath(path)); !os.IsNotExist(err) {
+		t.Fatalf("want the calls in the pack only; shard: %v", err)
+	}
+	old := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(pack, old, old); err != nil {
+		t.Fatal(err)
+	}
+	st := loadGoneCalls(src)
+	if st == nil || len(st.Calls) == 0 {
+		t.Fatal("the pack holds none of the fixture's calls")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// a file where the kept calls' folder goes: keeping them fails
+	if err := os.MkdirAll(filepath.Dir(keptCallsDir()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keptCallsDir(), []byte("in the way"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func() {
+		callsMu.Lock()
+		callSwept = time.Time{}
+		callsMu.Unlock()
+		pruneCalls(nil)
+	}
+	sweep()
+	if _, err := os.Stat(pack); err != nil {
+		t.Fatalf("the pack was swept with its calls not kept: %v", err)
+	}
+	if got := len(keptCallsOf(time.Time{}, "claude")); got != 0 {
+		t.Fatalf("%d calls kept while they couldn't be", got)
+	}
+	if err := os.Remove(keptCallsDir()); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	if got := len(keptCallsOf(time.Time{}, "claude")); got != len(st.Calls) {
+		t.Fatalf("after the next sweep: %d calls kept, want %d", got, len(st.Calls))
+	}
+	if _, err := os.Stat(pack); !os.IsNotExist(err) {
+		t.Fatalf("the pack stayed after its calls were kept: %v", err)
+	}
+	sweep()
+	if got := len(keptCallsOf(time.Time{}, "claude")); got != len(st.Calls) {
+		t.Fatalf("after a third sweep: %d calls kept, want %d", got, len(st.Calls))
+	}
+}
