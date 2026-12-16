@@ -124,7 +124,7 @@ func TestAgyCLIVersionWithoutUpdater(t *testing.T) {
 	if rows, _ := CLIs(5 * time.Second); rows["agy"].Version != "1.5.15" {
 		t.Errorf("Agents version listing misses agy: %+v", rows["agy"])
 	}
-	if cmds := installCommands("agy", runtime.GOOS, true); len(cmds) != 0 {
+	if cmds := installCommands("agy", runtime.GOOS, ""); len(cmds) != 0 {
 		t.Errorf("an agy version probe unexpectedly registers installers: %+v", cmds)
 	}
 	if _, err := a.UpdateCLI(); err == nil {
@@ -647,7 +647,7 @@ func TestGrokInstalled(t *testing.T) {
 	file(t, filepath.Join(other, exe("grok")), "MZ")
 	t.Setenv("PATH", other)
 
-	a := &Agent{ID: "grok", Name: "Grok Build"} // no Bin, as grok(home)
+	a := &Agent{ID: "grok", Name: "Grok Build CLI"} // no Bin, as grok(home)
 	if _, ok := a.CLI(); ok {
 		t.Fatal("PATH's grok taken for Grok Build")
 	}

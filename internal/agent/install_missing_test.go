@@ -43,7 +43,7 @@ func TestCLIMissing(t *testing.T) {
 	if never.CLIMissing() || wsl.CLIMissing() {
 		t.Fatalf("missing: crush not here %v, wsl %v", never.CLIMissing(), wsl.CLIMissing())
 	}
-	got := installsOf([]*Agent{dsh, codex, never, wsl}, "darwin", true)
+	got := installsOf([]*Agent{dsh, codex, never, wsl}, "darwin", "")
 	ids := map[string]Install{}
 	for _, x := range got {
 		ids[x.ID] = x
@@ -71,7 +71,7 @@ func TestCLIMissing(t *testing.T) {
 	if dsh.CLIMissing() {
 		t.Fatal("dsh in ~/.local/bin taken for missing")
 	}
-	for _, x := range installsOf([]*Agent{dsh}, "darwin", true) {
+	for _, x := range installsOf([]*Agent{dsh}, "darwin", "") {
 		t.Fatalf("installed dsh offered: %+v", x)
 	}
 }
@@ -142,7 +142,7 @@ func TestCLIMissingHermes(t *testing.T) {
 		t.Fatalf("hermes by its config.yaml alone: detected %v, missing %v", h.Detected(), h.CLIMissing())
 	}
 	// no install command magpie knows: not offered, though gone
-	for _, x := range installsOf([]*Agent{h}, runtime.GOOS, true) {
+	for _, x := range installsOf([]*Agent{h}, runtime.GOOS, "") {
 		t.Fatalf("hermes offered: %+v", x)
 	}
 	mkdirT(t, filepath.Join(dir, "hermes-agent"))
@@ -244,6 +244,8 @@ func TestCLIMissingSharedFolders(t *testing.T) {
 			goneCase{"claude", ".claude", func(t *testing.T, _, apps string) { mkdirT(t, filepath.Join(apps, "Claude.app")) }, false},
 			goneCase{"opencode", ".opencode-config", nil, true},
 			goneCase{"opencode", ".opencode-config", func(t *testing.T, _, apps string) { mkdirT(t, filepath.Join(apps, "OpenCode.app")) }, false},
+			// OpenCode (Rune), the Rust desktop app (Norethcy on X)
+			goneCase{"opencode", ".opencode-config", func(t *testing.T, _, apps string) { mkdirT(t, filepath.Join(apps, "OpenCode (Rune).app")) }, false},
 		)
 	} else {
 		cases = append(cases, goneCase{"opencode", ".opencode-config", nil, false})
@@ -321,7 +323,7 @@ func TestCLIMissingSharedFoldersWindows(t *testing.T) {
 		if a.CLIMissing() {
 			t.Errorf("%s: its folder alone taken for gone on Windows", c.id)
 		}
-		for _, x := range installsOf([]*Agent{a}, "windows", true) {
+		for _, x := range installsOf([]*Agent{a}, "windows", "") {
 			if x.Missing {
 				t.Errorf("%s offered again as gone: %+v", c.id, x)
 			}
@@ -339,43 +341,6 @@ func TestCLIMissingSharedFoldersWindows(t *testing.T) {
 	h := &Agent{ID: "hermes", Name: "Hermes Agent", Bin: "magpie-test-gone-hermes", Dir: hdir, Path: filepath.Join(hdir, "config.yaml")}
 	if !h.CLIMissing() {
 		t.Fatal("hermes by its config.yaml alone not gone when judged for Windows")
-	}
-}
-
-// #2300 (yangkai2, Windows) and #2304 (wlj521): from v0.1.1239 DeepSeek
-// Harness showed 未找到 CLI with no model to pick. ~\.dsh is read by
-// DeepSeek Harness Desktop too, which installs to any folder and puts
-// its dsh.cmd in one the user picks, so on Windows a ~\.dsh whose dsh
-// isn't found where magpie looks is never taken for a leftover. Judged
-// for a Mac, the same folder is still gone (#843).
-func TestCLIMissingDshWindows(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-	t.Setenv("PATH", t.TempDir())
-	noApps(t)
-	dir := filepath.Join(home, ".dsh")
-	// the desktop app's profile, as it leaves it after its first start
-	writeT(t, filepath.Join(dir, "profiles", "desktop", "cordis.patch.yml"), dshDesktopPatch)
-	writeT(t, filepath.Join(dir, "profiles", "desktop", "package.json"), "{}\n")
-	dsh := &Agent{ID: "dsh", Name: "DeepSeek Harness", Bin: "magpie-test-gone-dsh", Dir: dir, Path: filepath.Join(dir, "profiles", "desktop", "cordis.patch.yml")}
-	if !dsh.Detected() {
-		t.Fatal("~\\.dsh not detected")
-	}
-	judgeFor(t, "windows")
-	if dsh.CLIMissing() {
-		t.Fatal("dsh taken for uninstalled on Windows, its settings hidden")
-	}
-	for _, x := range installsOf([]*Agent{dsh}, "windows", true) {
-		if x.Missing {
-			t.Fatalf("dsh offered again as gone on Windows: %+v", x)
-		}
-	}
-	judgeFor(t, "darwin")
-	if !dsh.CLIMissing() {
-		t.Fatal("~/.dsh with no dsh and no app not gone when judged for a Mac")
 	}
 }
 

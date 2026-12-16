@@ -81,12 +81,23 @@ func agyWorld(t *testing.T, ownListed bool) *agyWorldT {
 	w.googleUp.Store(true)
 	old := agyKeyringHere
 	agyKeyringHere = func() (agyKeyring, error) { return w.kr, nil }
+	forgetAgyOn()
 	t.Cleanup(func() {
 		agyKeyringHere = old
+		forgetAgyOn()
 		agyPending.Lock()
 		agyPending.from, agyPending.to, agyPending.said, agyPending.running, agyPending.whyNot = "", "", false, AgyRunning{}, ""
+		agyPending.agent, agyPending.picked, agyPending.turn = "", false, false
 		agyPending.Unlock()
+		select {
+		case <-agyWake:
+		default:
+		}
 	})
+	// a held pick is looked at by the test (retryAgyPick), as the gateway's
+	// loop does, not by keepAgyPickMade
+	agyLoopOn.Add(1)
+	t.Cleanup(func() { agyLoopOn.Add(-1); stopAgyPickLoop() })
 	agyRunning(t) // nothing runs on agy's sign-in, whatever runs here
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.google.Add(1)
@@ -440,5 +451,129 @@ func TestAgyEnvSignInRefused(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "k")
 	if _, err := agySystemKeyring(); err == nil || !strings.Contains(err.Error(), "GEMINI_API_KEY") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// agyOwnValue is a sign-in as agy and the Antigravity app keep it in the
+// keyring: auth_method, id_token and token, no id_token_email (#8372).
+func agyOwnValue(email, refresh, access string, expiry time.Time) string {
+	claims, _ := json.Marshal(map[string]any{"email": email, "sub": "1"})
+	b, _ := json.Marshal(map[string]any{
+		"token": map[string]any{"access_token": access, "refresh_token": refresh, "expiry": expiry.Format(time.RFC3339Nano),
+			"expires_in": 3599, "token_type": "Bearer"},
+		"auth_method": "consumer",
+		"id_token":    "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(claims) + ".c2ln",
+	})
+	return string(b)
+}
+
+// AnonymXXX (#8372): switching away from a sign-in agy wrote itself,
+// which names its account only in id_token, dropped that account from
+// magpie: its sign-in was moved into the picked one's home, and the
+// entry naming it deleted.
+func TestAgySwitchFromAgysOwnSignInKeepsIt(t *testing.T) {
+	w := agyWorld(t, true)
+	w.kr.value = agyOwnValue("a@x.com", "ra", "acc-a", time.Now().Add(time.Hour))
+	own := w.kr.value
+	if err := SwitchLogin(agyCLIID, "b@x.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := agyAuthEmails(t); got["agy-cli"] != "b@x.com@" || got["agy-cli#bbbbbb"] != "a@x.com@homeb0001" || len(got) != 2 {
+		t.Fatalf("plugin-auth.json: %v (a@x.com lost)", got)
+	}
+	if sw, err := AgySwitches(); err != nil || len(sw) != 1 || sw[0].From != "a@x.com" {
+		t.Fatalf("the record of switches: %+v, %v", sw, err)
+	}
+	if s, err := agyParse(own); err != nil || s.Email != "a@x.com" {
+		t.Fatalf("agy's own sign-in reads as %+v, %v", s, err)
+	}
+}
+
+// AnonymXXX (#8372): with no own sign-in listed, the picked account goes
+// first, not nobody.
+func TestAgySwitchWithNoOwnSignInListedPutsItFirst(t *testing.T) {
+	agyWorld(t, false)
+	Logins(agyCLIID) // listed, as the page lists them
+	if err := SwitchLogin(agyCLIID, "b@x.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := agyFirst(t); got != "b@x.com" {
+		t.Fatalf("first is %q after the switch, want b@x.com", got)
+	}
+}
+
+// JerryZ18909 on X: agy-cli 0.1.258 renamed ~/.local/state/magpie-agy-bridge
+// to agy-bridge on first use. Switching must read and write under agy-bridge,
+// while still finding accounts left under magpie-agy-bridge on older plugins
+// or when Windows prevented the rename.
+func TestAgySwitchStateDirResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		tokenDir  string // folder holding b's token
+		extraDir  string // optional sibling state folder created empty
+		wantState string // expected state dir name for the written-back token
+	}{
+		{name: "agy-bridge", tokenDir: agyStateDir, wantState: agyStateDir},
+		{name: "legacy magpie-agy-bridge", tokenDir: agyOldStateDir, wantState: agyOldStateDir},
+		{name: "both exist with token in agy-bridge", tokenDir: agyStateDir, extraDir: agyOldStateDir, wantState: agyStateDir},
+		{name: "both exist with token only in legacy", tokenDir: agyOldStateDir, extraDir: agyStateDir, wantState: agyOldStateDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := agyWorld(t, true)
+			base := os.Getenv("XDG_STATE_HOME")
+			// Start with a clean state root so only the layout under test exists.
+			if err := os.RemoveAll(base); err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(base, tc.tokenDir, "accounts", "homeb0001")
+			if err := os.MkdirAll(filepath.Dir(agyTokenFile(home)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(agyTokenFile(home), []byte(agyValue("b@x.com", "rb", "acc-b", time.Now().Add(-time.Minute))), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.extraDir != "" {
+				if err := os.MkdirAll(filepath.Join(base, tc.extraDir, "accounts", "homeb0001"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			was := w.kr.value
+			if err := SwitchLogin(agyCLIID, "b@x.com"); err != nil {
+				t.Fatalf("SwitchLogin: %v", err)
+			}
+			if s, err := agyParse(w.kr.value); err != nil || s.Email != "b@x.com" || s.Token["access_token"] != "fresh-b" {
+				t.Fatalf("keyring after switch = %+v, %v", s, err)
+			}
+			wantPath := agyTokenFile(filepath.Join(base, tc.wantState, "accounts", "homeb0001"))
+			if b, err := os.ReadFile(wantPath); err != nil || string(b) != was {
+				t.Fatalf("replaced sign-in at %s = %q, %v; want %q", wantPath, string(b), err, was)
+			}
+		})
+	}
+}
+
+// New account homes (e.g. from agySettleOwn) follow the active state folder:
+// agy-bridge when present or neither exists yet, magpie-agy-bridge when only
+// the legacy folder exists.
+func TestAgyAccountHomeNewFolderChoice(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "state")
+	t.Setenv("XDG_STATE_HOME", base)
+
+	wantNew := filepath.Join(base, agyStateDir, "accounts", "newacct01")
+	if got := agyAccountHome("newacct01"); got != wantNew {
+		t.Fatalf("empty state: got %q, want %q", got, wantNew)
+	}
+	if err := os.MkdirAll(filepath.Join(base, agyOldStateDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantOld := filepath.Join(base, agyOldStateDir, "accounts", "newacct01")
+	if got := agyAccountHome("newacct01"); got != wantOld {
+		t.Fatalf("legacy-only state: got %q, want %q", got, wantOld)
+	}
+	if err := os.MkdirAll(filepath.Join(base, agyStateDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := agyAccountHome("newacct01"); got != wantNew {
+		t.Fatalf("both state dirs: got %q, want %q", got, wantNew)
 	}
 }

@@ -32,11 +32,13 @@ var skillsCounted = map[string]struct {
 	"pi":             {test: "TestPiSkillRead"},
 	"raft":           {parser: "pi"},
 	"cindy":          {parser: "pi"},
+	"stepcode":       {parser: "pi"},
 	"omp":            {parser: "pi"},
 	"grok":           {test: "TestGrokToolsAndSkills"},
 	"alma":           {test: "TestAlmaSessions"},
 	"droid":          {test: "TestDroidToolsAndSkills"},
 	"liveagent":      {test: "TestLiveAgentSessions"},
+	"kirocrew":       {none: "the Crew reader takes only the words exchanged, not tool activity from its backend"},
 
 	"opencode":     {test: "TestOpenCodeToolsAndSkills"},
 	"cline":        {test: "TestClineToolsAndSkills"},
@@ -54,7 +56,7 @@ var skillsCounted = map[string]struct {
 	"agy":          {none: "skill_lookup's keys are not known from a real session"},
 	"antigravity":  {none: "its steps' payloads are encrypted at rest; only the usage in steps.metadata is read"},
 	"minimax-code": {none: "calls only: no Sessions summaries"},
-	"devin":        {none: "calls only (Usage): no Sessions summaries"},
+	"devin":        {none: "tools are counted by name; how a skill reaches Devin CLI was not seen in a real session (testdata/devin has none)"},
 	"gemini":       {none: "calls only: no Sessions summaries"},
 }
 

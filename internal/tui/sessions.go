@@ -48,6 +48,8 @@ func (m *model) reloadSessions() {
 	// shown of them. sessions.Limit is the window gateway attribution is
 	// judged over, not a listing's length, so this asks for sessions.All
 	m.slist = sessions.List(sessions.All)
+	// a Claude Code session last run on magpie resumes in claude-magpie
+	usage.ClaudeSides(m.slist)
 	m.ssel = clamp(m.ssel, len(m.sessShown()))
 }
 
@@ -84,7 +86,9 @@ func sessFilter(all []sessions.Session, days int, model, folder string, now time
 		}
 		out = append(out, s)
 	}
-	return out
+	// a row is a conversation: a Codex subagent thread is in the row of
+	// the one over it (Whole), counted with it (shangyuan0818 on X)
+	return sessions.Conversations(out)
 }
 
 func (m model) updateSessions(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
