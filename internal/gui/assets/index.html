@@ -89,6 +89,7 @@
     <button data-gl="extend" data-view="plugins"><svg class="nav-ic" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5h4v2.5a1.5 1.5 0 0 0 3 0V3.5h1.5v13H4v-4h2.5a1.5 1.5 0 0 0 0-3H4v-6z"/></g></svg><span data-t>Plugins</span></button>
   </nav>
   <div class="actions" style="--wails-draggable:no-drag">
+    <button class="page-busy" id="pageBusy" type="button" hidden><i class="page-busy-spin"></i><span></span></button>
     <span class="update-wrap">
       <button class="update" id="update" hidden>
         <svg viewBox="0 0 16 16" width="11" height="11"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -169,7 +170,7 @@
   <div class="list" id="offProviders" hidden></div>
   <div id="excluded"></div>
   <div class="after-list">
-    <button class="text" id="addProvider" data-t>＋ Add provider</button>
+    <button class="text primary pv-add" id="addProvider" type="button"><span data-t>Add provider</span></button>
   </div>
   <div id="pvEnd"></div>
   <section class="sheet" id="addSheet" hidden></section>
@@ -230,20 +231,6 @@
         <div class="who"><div class="name" data-t>Routing savings</div></div>
         <div id="savingsSegs"></div>
       </div>
-      <div class="row pref">
-        <div class="who"><div class="name" data-t>Language</div></div>
-        <button type="button" id="langPick" class="sess-pick pref-pick" aria-label="Language" aria-haspopup="menu" aria-expanded="false"></button>
-      </div>
-      <div class="row pref" id="gatewayModeRow" hidden>
-        <div class="who"><div class="name" data-t>Gateway mode</div><div class="sub" id="gatewayModeSub"></div></div>
-        <div id="gatewayModeSegs"></div>
-      </div>
-      <div class="row pref" id="navPagesRow" hidden>
-        <div class="who"><div class="name" data-t>Sidebar pages</div></div>
-      </div>
-      <div class="row pref" id="guideBackRow" hidden>
-        <div class="who"><div class="name" data-t>Get started</div></div>
-      </div>
       <div class="row pref" id="textSizeRow">
         <div class="who"><div class="name" data-t>Text size</div></div>
         <div id="textSizeSegs"></div>
@@ -263,6 +250,23 @@
           <button type="button" class="proto pick font-style" aria-haspopup="menu" aria-expanded="false"></button>
           <div class="font-preview">Aa 0123 · 中文</div>
         </div>
+      </div>
+    </div>
+    <!-- the look in one group, the rest in another (Guanran928 on X) -->
+    <div class="list prefs">
+      <div class="row pref">
+        <div class="who"><div class="name" data-t>Language</div></div>
+        <button type="button" id="langPick" class="sess-pick pref-pick" aria-label="Language" aria-haspopup="menu" aria-expanded="false"></button>
+      </div>
+      <div class="row pref" id="gatewayModeRow" hidden>
+        <div class="who"><div class="name" data-t>Gateway mode</div><div class="sub" id="gatewayModeSub"></div></div>
+        <div id="gatewayModeSegs"></div>
+      </div>
+      <div class="row pref" id="navPagesRow" hidden>
+        <div class="who"><div class="name" data-t>Sidebar pages</div></div>
+      </div>
+      <div class="row pref" id="guideBackRow" hidden>
+        <div class="who"><div class="name" data-t>Get started</div></div>
       </div>
       <div class="row pref app-only">
         <div class="who"><div class="name" data-t>Click the tray icon to</div></div>
@@ -348,6 +352,10 @@
         <div class="row pref" id="groupTokensRow" data-feature="routing groups">
           <div class="who"><div class="name" data-t>Tokens on group cards</div></div>
           <div id="groupTokensSegs"></div>
+        </div>
+        <div class="row pref" id="nameLinksRow" data-feature="routing">
+          <div class="who"><div class="name" data-t>Names open their settings</div></div>
+          <div id="nameLinksSegs"></div>
         </div>
         <div class="row pref" id="fallbackFontRow">
           <div class="who"><div class="name" data-t>Fallback font</div></div>
@@ -607,7 +615,7 @@
     <div class="plugin-slot" data-slot="settings" hidden></div>
   </section>
   <section class="set-page" id="setPage-about" role="tabpanel" aria-labelledby="setTab-about">
-    <div class="list prefs" id="about"></div>
+    <div class="about-groups" id="about"></div>
   </section>
 </main>
 
@@ -792,7 +800,7 @@
 <script src="plugins/redact/i18n.js"></script>
 <script src="plugins/redact/client.js"></script>
 <script src="plugins/otel/i18n.js"></script>
-<script src="purposes.js"></script>
+<script src="plugins/routing/purposes.js"></script>
 <script src="app.js"></script>
 <script src="plugins.js"></script>
 <script src="pluginpages.js"></script>

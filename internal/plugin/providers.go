@@ -30,7 +30,7 @@ type Method struct {
 	Type  string `json:"type"`
 	Label string `json:"label"`
 	// Labels is Label by the window's language ("zh", "zh-TW", "ja",
-	// "de"), magpie's own field beside OpenCode's (host.js byLang)
+	// "de", "ko"), magpie's own field beside OpenCode's (host.js byLang)
 	Labels map[string]string `json:"labels,omitempty"`
 	// Placeholder is the hint an "api" method gives in its key's field
 	// (magpie's own field: OpenCode's says "API key")
@@ -310,7 +310,7 @@ type Option struct {
 	// says turning it on does something the user should agree to
 	Confirm string `json:"confirm,omitempty"`
 	// Labels, Descriptions and Confirms are the same words in the window's
-	// other languages, by its language ("zh", "zh-TW", "ja", "de"), as a
+	// other languages, by its language ("zh", "zh-TW", "ja", "de", "ko"), as a
 	// page's Titles are (plugins#590); the plain ones are the fallback
 	Labels       map[string]string `json:"labels,omitempty"`
 	Descriptions map[string]string `json:"descriptions,omitempty"`
@@ -415,6 +415,9 @@ type Account struct {
 	Key       string `json:"key"`
 	Type      string `json:"type"`
 	AccountID string `json:"accountId"`
+	// Plan is the subscription plan kept in plugin-auth.json (metadata.plan
+	// or plan), when the plugin records one.
+	Plan string `json:"plan,omitempty"`
 	// Hint tells an account with no id from another: the end of its key.
 	Hint string `json:"hint,omitempty"`
 	// Models are the ids of the provider's models this account has, when
@@ -1424,9 +1427,11 @@ type storedAuth struct {
 	Expires   json.RawMessage `json:"expires"`
 	AccountID string          `json:"accountId"`
 	Email     string          `json:"email"`
+	Plan      string          `json:"plan"`
 	Key       string          `json:"key"`
 	Metadata  struct {
 		Email string `json:"email"`
+		Plan  string `json:"plan"`
 	} `json:"metadata"`
 }
 
@@ -1500,7 +1505,8 @@ func accountsOf(auth map[string]storedAuth, provider string) []Account {
 			continue
 		}
 		who := firstNonEmpty(a.AccountID, a.Metadata.Email, a.Email)
-		acct := Account{Key: k, Type: a.Type, AccountID: who}
+		plan := strings.TrimSpace(firstNonEmpty(a.Metadata.Plan, a.Plan))
+		acct := Account{Key: k, Type: a.Type, AccountID: who, Plan: plan}
 		if a.Type == "api" && len(a.Key) >= 12 {
 			acct.Hint = a.Key[len(a.Key)-4:]
 		}
