@@ -33,10 +33,6 @@ const assets = path.resolve(__dirname, process.env.MAGPIE_ASSETS || "../assets")
 // pairs drawn otherwise on purpose: a piece of the icon's or the words'
 // path, and why
 const ALLOW = [
-  // the Add sheet's partner tiles: partner-tile-top.test.cjs holds the
-  // logo to the name's own letters, on a whole pixel, 0.5 to 1px over the
-  // capitals
-  ["button.tile.two > span.ic", "partner-tile-top.test.cjs"],
   // a Usage row (by agent, model, account): usage-row-logo-top.test.cjs
   // holds its logo to the name's own letters, a CJK name's or a lower-case
   // one's too, which stand up to 2px over the capitals

@@ -58,6 +58,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.goto("http://magpie.test/?view=providers");
         await page.locator(".row.provider", { hasText: "Mine" }).first().click();
         const editor = page.locator("#modal:not([hidden]) .editor");
+        const adv = editor.locator("details.advanced");
+        await adv.waitFor({ state: "attached" });
+        if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
         const label = await say(page, lang, "System One URL");
         assert.ok(label, "translated");
         const more = editor.locator("details.more", { has: page.locator(":scope > summary", { hasText: await say(page, lang, "More endpoints") }) });
@@ -67,7 +70,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await input.fill("https://relay.example.com/v1");
 
         // Model settings: a model can now be set to System One
-        if (!(await editor.locator(".mnames:not([hidden])").count())) await editor.getByRole("button", { name: await say(page, lang, "Model settings"), exact: true }).click();
+        if (!(await editor.locator(".mnames:not([hidden])").count())) {
+          const modelSettings = editor.getByRole("button", { name: await say(page, lang, "Model settings"), exact: true });
+          await modelSettings.evaluate((b) => b.scrollIntoView({ block: "center" }));
+          await modelSettings.click();
+        }
         await sheetIn(page);
         const row = editor.locator(".mnames:not([hidden]) .mname", { has: page.locator("code", { hasText: /^m-decide$/ }) });
         await row.locator('.mapi .opt[data-api="decide"]').click();

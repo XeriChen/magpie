@@ -89,6 +89,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         return { page, errors, posts, w };
       };
       const row = (page, w) => page.locator(".editor label.tick", { hasText: w["Don't check its certificate"] });
+      const unfold = async (page) => {
+        const adv = page.locator(".editor details.advanced");
+        await adv.waitFor({ state: "attached" });
+        if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
+      };
       const box = (page, w) => row(page, w).locator("input");
       const save = async (page, posts, w) => {
         const n = posts.length;
@@ -103,6 +108,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const missing = await page.evaluate(([lang, ks]) => ks.filter((k) => !(I18N[lang] || {})[k]), [lang, strings]);
           assert.deepEqual(missing, [], `every string has its ${lang}`);
         }
+        await unfold(page);
         assert.equal(await row(page, w).isVisible(), true);
         assert.equal(await box(page, w).isChecked(), false, "opens checked as saved");
         await box(page, w).scrollIntoViewIfNeeded();
@@ -126,6 +132,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
       test(`${engine} ${lang} ${width}: one saved unchecked opens ticked, and is saved checked`, async (t) => {
         const { page, errors, posts, w } = await open(t, "Kept Box");
+        await unfold(page);
         assert.equal(await box(page, w).isChecked(), true);
         await box(page, w).scrollIntoViewIfNeeded();
         await box(page, w).uncheck();
@@ -138,6 +145,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       test(`${engine} ${lang} ${width}: http://, a preset's and a sign-in's have no row, and a preset's Save sends none`, async (t) => {
         {
           const { page, errors } = await open(t, "Plain Box");
+          await unfold(page);
           assert.equal(await row(page, (await page.evaluate(([lang, k]) => ({ [k]: (I18N[lang] || {})[k] || k }), [lang, "Don't check its certificate"]))).isVisible(), false);
           assert.deepEqual(errors, []);
         }

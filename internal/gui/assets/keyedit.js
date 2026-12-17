@@ -73,6 +73,14 @@ window.keyEdit = (row, p, k, name) => {
     ni.className = "rename-in key-name-in";
     ni.setAttribute("aria-label", t("Rename"));
   }
+  const dec = el("button", "text key-decode", t("Decode"));
+  dec.type = "button";
+  dec.title = t("Decode Base64");
+  dec.setAttribute("aria-label", t("Decode Base64"));
+  dec.onclick = () => import("./keydecode.js").then(() => { window.decodeKeyInput(i, (msg, bad) => status(msg, bad ? "err" : "")); i.focus(NO_SCROLL); }, statusErr);
+  // keeping the key's field focused while the button is pressed keeps its
+  // blur from saving the still encoded value
+  dec.onmousedown = (e) => e.preventDefault();
   const onKey = (ev) => { ev.stopPropagation(); if (ev.key === "Enter") done(true); else if (ev.key === "Escape") done(false); };
   i.onkeydown = onKey;
   if (ni) ni.onkeydown = onKey;
@@ -91,7 +99,7 @@ window.keyEdit = (row, p, k, name) => {
     document.addEventListener("mouseup", back, { once: true, capture: true });
   });
   adv?.addEventListener("dragend", back);
-  const keepOpen = (t) => t === i || (ni && t === ni) || (adv && (held || adv.contains(t)));
+  const keepOpen = (t) => t === i || t === dec || (ni && t === ni) || (adv && (held || adv.contains(t)));
   const onBlur = (ev) => keepOpen(ev.relatedTarget) || done(!!i.value.trim() || (!!ni && ni.value.trim() !== (k.name || "").trim()));
   i.onblur = onBlur;
   if (ni) ni.onblur = onBlur;
@@ -99,6 +107,7 @@ window.keyEdit = (row, p, k, name) => {
   if (shown) shown.replaceWith(i);
   else name.after(i);
   if (ni) i.after(ni);
+  i.after(dec);
   if (adv) row.append(adv);
   i.focus(NO_SCROLL);
 };

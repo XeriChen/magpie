@@ -65,6 +65,7 @@ window.balFoundShow = function (r) {
     draft.balancePath = r.foundField || "";
     const f = pathOf();
     if (f) { f.value = draft.balancePath; f.placeholder = balanceFieldOf(r.found); }
+    bal.dispatchEvent(new Event("input", { bubbles: true }));
     line.hidden = true;
     bal.focus();
   };
@@ -107,7 +108,7 @@ window.balanceFix = function (p, box) {
           const ed = box.closest(".editor");
           const bal = ed?.querySelector(".bal-url");
           const field = ed?.querySelector(".bal-path");
-          if (bal) bal.value = draft.balanceURL;
+          if (bal) { bal.value = draft.balanceURL; bal.dispatchEvent(new Event("input", { bubbles: true })); }
           if (field) { field.value = draft.balancePath; field.placeholder = balanceFieldOf(draft.balanceURL); }
           // the Balance URL's own fold, not the first one in the editor
           if (bal) shown(bal);

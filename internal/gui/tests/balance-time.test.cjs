@@ -55,6 +55,9 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
         await page.route("**/*", server(lang, posted));
         await page.goto("http://magpie.test/?view=providers");
         await page.locator(".row.provider", { hasText: "Relay" }).click();
+        const adv = page.locator(".editor details.advanced");
+        await adv.waitFor({ state: "attached" });
+        if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
         const input = page.locator(".editor .bal-path");
         await input.waitFor();
         assert.equal(await input.inputValue(), balancePath);

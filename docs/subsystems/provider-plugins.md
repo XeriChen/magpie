@@ -135,7 +135,7 @@ One account signed in on several computers that share usage by sync has each lis
 
 ## A plugin's own options
 
-A plugin can declare switches for its provider (#2038): its `auth` hook gains `options: [{key, label, description?, default?, confirm?}]`. The host ([`host.js`](../../internal/plugin/host.js) `optionsOf`) keeps an option whose `key` matches `[a-z0-9_-]{1,40}` and whose `label` isn't empty, drops a key seen before, caps the label at 60 characters and the description and `confirm` at 300, takes `default` only when it is `true`, and keeps the first 16. The provider is listed with them (`plugin.Provider.Options`). An option may give its words in the window's other languages, as a page's `titles` do (plugins#590): `labels`, `descriptions` and `confirms`, each `{"zh": "…", "zh-TW": "…", "ja": "…", "de": "…"}`, kept without what isn't a string or is empty, a language name over 16, or past 16 languages, each capped as the plain one is. `label` stays a string beside them, so an older magpie, which copies only the plain fields, shows the plain words, and OpenCode, whose `AuthHook` is `provider`, `loader` and `methods`, never reads `options` at all. `filtersModels: true` (anything else is false) says the plugin's model list leaves models out while the switch is on, as WorkBuddy's "Free models only" does. `placement: "top"` says the switch is about the whole plugin, not its requests (#5269), and has the editor draw it under the accounts, above Routing; any other value is left out, and the switch goes under the models.
+A plugin can declare switches for its provider (#2038): its `auth` hook gains `options: [{key, label, description?, default?, confirm?}]`. The host ([`host.js`](../../internal/plugin/host.js) `optionsOf`) keeps an option whose `key` matches `[a-z0-9_-]{1,40}` and whose `label` isn't empty, drops a key seen before, caps the label at 60 characters and the description and `confirm` at 300, takes `default` only when it is `true`, and keeps the first 16. The provider is listed with them (`plugin.Provider.Options`). An option may give its words in the window's other languages, as a page's `titles` do (plugins#590): `labels`, `descriptions` and `confirms`, each `{"zh": "…", "zh-TW": "…", "ja": "…", "de": "…", "ko": "…"}`, kept without what isn't a string or is empty, a language name over 16, or past 16 languages, each capped as the plain one is. `label` stays a string beside them, so an older magpie, which copies only the plain fields, shows the plain words, and OpenCode, whose `AuthHook` is `provider`, `loader` and `methods`, never reads `options` at all. `filtersModels: true` (anything else is false) says the plugin's model list leaves models out while the switch is on, as WorkBuddy's "Free models only" does. `placement: "top"` says the switch is about the whole plugin, not its requests (#5269), and has the editor draw it under the accounts, above Routing; any other value is left out, and the switch goes under the models.
 
 The user's values are kept in `settings.PluginOptions` by the plugin's own provider id and the option's key, and set with `POST /api/settings/plugin-option {provider, key, on}`, which checks the key the same way. The host is handed them at `init` (`options`) and again after each change (`setProviderOptions`, `plugin.SetProviderOptions`, sent only to a host already running). `magpie plugin options <plugin> '{"key": true}'` in a terminal writes them from another process, whose `Running` is false, so the process serving the gateway hands them over itself: `KeepNoticing` runs `noticeOptions` each time it wakes, which compares settings' `PluginOptions` with what that host was last handed (`handedOpts`, recorded at `init` and after each `setProviderOptions`) and calls `SetProviderOptions` when they differ, then lists the providers again. An unreadable settings.json is no change. Before, the running plugin kept the values it started with until magpie was restarted (jjaychen1e, plugins#1402). `TestOptionsSetInATerminalReachTheRunningHost`. A plugin reads them through `input.magpie.option(provider, key)` (the user's value, else the default; false for a key it didn't declare) or `input.magpie.options(provider)` (every declared key). Both read the current values each time, so a change reaches the plugin without a restart. A plugin written for older hosts checks `input.magpie?.option` first. When an option changes magpie keeps and hands over the value, and forgets the providers it keeps, so they are listed again: a models hook may list by an option (WorkBuddy's "Free models only", plugins#430). Nothing else runs. The editor's Fetch models lists by the options its form holds, before a Save (withtee on X: with "Free models only" saved on, turning it off and fetching listed the free models alone until a Save): `POST /api/provider/models` takes `pluginOptions`, the switches changed in the form (`draft.pluginOptions`), `plugin.WithTypedOptions` puts them on that user refresh's context, and `ProvidersAsking` hands them to the host as `typed` by provider id. The host reads them (an AsyncLocalStorage store, `withTyped`) in `optionValues` only inside that provider's models hooks for that listing, and only for a provider in `refresh`; a timer the hook leaves behind, a request, another provider and a listing magpie begins itself read the saved values. The infos built that way aren't kept for requests (`keepInfo`), and nothing is saved: the fetched list is committed as a typed key's is. Test models still runs with the saved values (#9820). `TestFetchListsByTypedOptions`, `plugin-option-fetch.test.cjs`. The check-in switch is separate and unchanged.
 
@@ -461,6 +461,18 @@ SSH key. Tests: `TestGitPluginLeavesTheTypedTokenOut`,
 `TestOldPluginTokensLeftOut`, `TestGitPluginSignInLeavesTheTypedTokenOut`
 and `TestPluginTokenNotCarried`.
 
+## Plugins with the same display name
+
+Discover compares names across the registry and the GitHub listings it adds,
+before a search or a filter narrows the list. For a shared name, the card,
+daily pick and rankings show the full GitHub `owner/repo` or the registry
+package name under the name; the by-line then leaves out its package-name
+fallback. The source can wrap so the end of a long name stays readable on a
+phone (`showSource` in [`plugins.js`](../../internal/gui/assets/plugins.js),
+which hands it to the week's pick in
+[`pluginweek.js`](../../internal/gui/assets/pluginweek.js);
+`plugin-own-words.test.cjs`, #10175).
+
 ## A GitHub listing's licence
 
 The Discover list is not read from GitHub by each desktop: the community repo's `tagged` workflow (`scripts/tagged.mjs` there, the same reading as `readTagged`) builds `tagged.json` on its `dist` branch every half hour, usemagpie.ai passes it on at `/api/plugins/tagged` (`taggedPlugins` in `site/worker.js`), and `askCatalog` ([`catalog.go`](../../internal/plugin/catalog.go)) asks usemagpie.ai, then the dist branch (jsDelivr with the 「国内镜像」 switch), and only then GitHub's own search. `parseCatalog` keeps just entries whose spec is `github:<repo>` or the package named from it, drops a file older than 48 hours, and never trusts an address the file makes up. Stars, owner avatars and https icons are as the build read them, up to an hour old; a tagged repository shows within the hour, not ten minutes. `MAGPIE_PLUGIN_CATALOG` puts an address first, `off` keeps to GitHub. The same workflow keeps each listed plugin's README at `readmes/<key>.md` on `dist` (`<key>` is the npm name or `github/owner/repo`, `readmeKey`), usemagpie.ai passes it on at `/api/plugins/readme` (`pluginReadme`), and `ReadmeIn` asks it (`cachedReadme` in [`readme_cache.go`](../../internal/plugin/readme_cache.go), 5 seconds an address) before npm or GitHub, since npm's human check answers a page that isn't the package's; an installed plugin's own folder still comes first, and only the plain README.md is kept, so a reader's language README is read from npm or GitHub only when the copy is missing. Tests: `TestTaggedReposFromTheBuiltList`, `TestReadmeFromTheKeptCopyBeforeNPM`, `site/worker.test.mjs`.
@@ -689,6 +701,25 @@ accounts the sign-in is, that row is the one kept, and a sign-in that
 lands on another account never goes over it. `TestPluginSameAccountRenamedByItsVendor`,
 `TestPluginAgainWithoutSameKeepsApart`, `TestPluginSignInAgainKeepsItsRow`,
 `TestPluginLoginToAnAccountRenamed` (the fake plugin's `FAKE_SAME`).
+
+### Account subscription plan from auth metadata
+
+A plugin may record an account's subscription plan in `plugin-auth.json` as
+`metadata.plan` (or top-level `plan`), either from its sign-in callback or by
+backfilling via `client.auth.set` during a `models` / `usage` / `loader` hook.
+[`host.js`](../../internal/plugin/host.js) reads `planOf` (re-reading
+`plugin-auth.json` after `models` hooks complete in `providers()`) and exposes it
+as `Account.Plan` alongside [`accountsOf`](../../internal/plugin/providers.go).
+[`pluginLogins`](../../internal/provider/plugin_accounts.go) copies `Account.Plan`
+into `savedLogin.Plan` and tracks the last synced metadata value in
+`savedLogin.AuthPlan` so a stale sign-in plan never clobbers a newer plan kept
+by `keepPluginPlan` from a usage reading, while a changed `metadata.plan` still
+propagates. The GUI's `accountPlan` in [`app.js`](../../internal/gui/assets/app.js)
+also prefers a live `loginUsage[a.agent].data[a.user].plan` reading over the
+saved row plan so quota refreshes show the updated plan immediately.
+Tests: `TestPluginAccountPlanFromAuthMetadataAndModelsBackfill`,
+`TestPluginAuthMetadataPlanSyncsWithoutClobberingUsage`,
+`tests/signin-loading-and-plan.test.cjs`.
 
 ### Accounts from a file
 

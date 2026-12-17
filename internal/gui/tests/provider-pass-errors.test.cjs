@@ -2,9 +2,10 @@
 // ne9ko9 (Discord): a user who wants a provider's errors as the vendor sent
 // them, asked once, says so under Advanced: "Errors", magpie handles by
 // default, Pass through picked from the app's menu (never a native
-// select). Picked and saved, it posts passErrors: true; one saved so opens
-// with Advanced open and Pass through shown, and magpie handles posts
-// false. A provider of a key, a preset's too, has it; a signed-in account
+// select). Picked and saved, it posts passErrors: true; one saved so
+// keeps Pass through (Advanced stays folded, pass through being the
+// custom provider default), and magpie handles posts false. A provider of
+// a key, a preset's too, has it; a signed-in account
 // has none and its Save sends none. Every language, wide and narrow.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -130,9 +131,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, []);
       });
 
-      test(`${engine} ${lang} ${width}: one saved to pass them opens so with Advanced open, and magpie handles is saved`, async (t) => {
+      test(`${engine} ${lang} ${width}: one saved to pass them keeps that choice while Advanced starts folded`, async (t) => {
         const { page, errors, posts, w } = await open(t, "Kept Relay");
-        assert.equal(await adv(page).evaluate((d) => d.open), true, "Advanced opens with it set");
+        // passErrors is the custom-provider default now, so Advanced stays folded
+        assert.equal(await adv(page).evaluate((d) => d.open), false, "Advanced starts folded");
+        await unfold(page);
+        await pick(page).waitFor();
         assert.equal(await pick(page).innerText(), w["Pass through"]);
         await choose(page, w, "magpie handles");
         const saved = await save(page, posts, w);
