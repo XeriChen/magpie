@@ -67,6 +67,12 @@ for (const [engine, browserType] of [["chromium", chromium], ["webkit", webkit]]
       await page.route("**/*", serve(lang, theme));
       await page.goto("http://magpie.test/?view=providers");
       await page.locator(".row.provider", { hasText: name }).first().click();
+      if (name === "Relay") {
+        const adv = page.locator(".editor details.advanced > summary");
+        await adv.waitFor();
+        await adv.click();
+        await page.waitForFunction(() => document.querySelector(".editor details.advanced")?.open);
+      }
       const sum = page.locator(sel);
       await sum.waitFor();
       await page.waitForFunction((sel) => document.querySelector(sel)?.parentElement.style.getPropertyValue("--ed-at"), sel);

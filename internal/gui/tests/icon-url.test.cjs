@@ -54,6 +54,12 @@ function serve(lang, posts, relays = [relay], favicon = () => ({ icon: ICON.favi
   };
 }
 
+const unfold = async (editor) => {
+  const adv = editor.locator("details.advanced");
+  await adv.waitFor({ state: "attached" });
+  if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
+};
+
 const KEYS = ["Get icon", "Automatic", "The site's own icon, looked for from the base URL", "Image or website URL…",
   "A picture's address, or a site whose icon to use", "Letter icon",
   "The name's first letters on a coloured tile", "Image or website URL", "That address couldn't be used, so the icon is the name's letters: {why}", "Icon"];
@@ -93,6 +99,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     const editor = page.locator("#modal:not([hidden]) .editor");
     const automatic = async (id) => {
       await page.locator(`.row.provider[data-id="${id}"]`).click();
+      await unfold(editor);
+      await editor.locator(".icon-pick").scrollIntoViewIfNeeded();
       await editor.getByRole("button", { name: "Get icon" }).click();
       await page.locator(".proto-menu").getByRole("menuitemradio", { name: /^Automatic/ }).click();
     };
@@ -147,10 +155,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/?view=providers");
       const editor = page.locator("#modal:not([hidden]) .editor");
       await page.locator('.row.provider[data-id="first"]').click();
+      await unfold(editor);
       const requested = page.waitForRequest((req) => new URL(req.url()).pathname === endpoint && req.method() === "POST");
       if (operation === "upload") {
         await editor.locator('input[type="file"]').setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6ioAAAAASUVORK5CYII=", "base64") });
       } else {
+        await editor.locator(".icon-pick").scrollIntoViewIfNeeded();
         await editor.getByRole("button", { name: "Get icon" }).click();
         await page.locator(".proto-menu").getByRole("menuitemradio", { name: /^Automatic/ }).click();
       }
@@ -158,6 +168,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await editor.locator(":scope > .bar .ed-cancel").click();
       await editor.waitFor({ state: "hidden" });
       await page.locator('.row.provider[data-id="relay"]').click();
+      await unfold(editor);
+      await editor.locator(".icon-pick").scrollIntoViewIfNeeded();
       await editor.getByRole("button", { name: "Built-in icons", exact: true }).click();
       await editor.locator('.icon-grid button[title="github"]').click();
       reply.resolve();
@@ -197,6 +209,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         const editor = page.locator("#modal:not([hidden]) .editor");
         await page.locator(".row.provider", { hasText: "My Relay" }).click();
+        await unfold(editor);
         const pick = editor.locator(".icon-pick");
         await pick.waitFor();
         const scrolls = () => page.evaluate(() => [scrollY, ...[...document.querySelectorAll("#modal, #modal .editor, #modal .ebody")].map((e) => e.scrollTop)]);

@@ -74,6 +74,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.locator(".row.provider", { hasText: "Relay" }).click();
     const fix = page.locator(".editor .bal-fix");
     await fix.waitFor();
+    // the Balance URL is under Advanced, folded by default for a custom provider
+    const adv = page.locator(".editor details.advanced");
+    if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
     assert(await fix.evaluate((e) => e.classList.contains("warn")), "the saved token beside /api/usage/token is a warning");
     assert.match(await fix.textContent(), /\/api\/usage\/token takes the API key, not this token/);
     const use = fix.getByRole("button", { name: "Use https://relay.example.com/api/user/self" });
@@ -90,9 +93,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
     // asked as the form has it, without the header: the fix said plainly
     const check = page.getByRole("button", { name: "Check balance" });
-    const res = page.locator(".editor .bal-res");
+    const res = page.locator(".editor details.advanced .bal-res");
     await check.click();
-    await page.locator(".editor .bal-res.bad").waitFor();
+    await page.locator(".editor details.advanced .bal-res.bad").waitFor();
     assert.equal(await res.textContent(), "Fill in your user ID (shown in the site's personal settings) under the provider's Account balance");
     assert.match(await res.getAttribute("title"), /未提供 New-Api-User/, "the relay's own words on hover");
     let asked = posted.filter((p) => p.action === "balance").at(-1).body;
@@ -106,7 +109,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await row.locator("input").nth(0).fill("272298");
     assert.equal(await uid.inputValue(), "272298", "the digits are read as the user id");
     await check.click();
-    await page.locator(".editor .bal-res.ok").waitFor();
+    await page.locator(".editor details.advanced .bal-res.ok").waitFor();
     assert.equal(await res.textContent(), "Balance $3.00");
     asked = posted.filter((p) => p.action === "balance").at(-1).body;
     assert.deepEqual(asked.headers, { "New-Api-User": "272298" });
@@ -120,7 +123,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(await rows.first().locator("input").nth(0).inputValue(), "New-Api-User");
     assert.equal(await rows.first().locator("input").nth(1).inputValue(), "42");
     await check.click();
-    await page.waitForFunction(() => document.querySelector(".editor .bal-res.ok"));
+    await page.waitForFunction(() => document.querySelector(".editor details.advanced .bal-res.ok"));
     asked = posted.filter((p) => p.action === "balance").at(-1).body;
     assert.deepEqual(asked.headers, { "New-Api-User": "42" });
 
@@ -226,14 +229,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.locator(".editor input[type=url]").first().fill("https://relay.example.com/v1");
     const fix = page.locator(".editor .bal-fix");
     assert.equal(await fix.textContent(), "", "no token, no hint");
-    // the account's token is under Advanced
+    // the account's token is in the main form; Advanced holds the Balance URL
     await page.locator(".editor details.advanced > summary").click();
     await tok.fill("access-token");
     assert.match(await fix.textContent(), /The token needs a Balance URL/);
     await fix.getByRole("button", { name: "Use https://relay.example.com/api/user/self" }).click();
     assert.equal(await page.locator(".editor .bal-url").inputValue(), "https://relay.example.com/api/user/self");
     assert.equal(await page.locator(".editor .bal-path").inputValue(), "$data.quota / 500000");
-    assert.equal(await page.locator(".editor .bal-res").count(), 0, "a provider not yet added has nothing to check with");
+    const check = page.locator(".editor .relay-check");
+    await check.waitFor();
+    assert.equal(await check.isDisabled(), true, "a provider not yet added has nothing to check with");
     assert.deepEqual(errors, []);
   });
 
@@ -301,12 +306,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
               await page.getByPlaceholder(namePlaceholder, { exact: true }).fill("Sub2API");
               await page.locator(".editor input[type=url]").first().fill("https://relay.example.com/v1");
               assert.equal(await page.locator(".editor .bal-fix").textContent(), "", "no token, no warning");
-              // the account's token is under Advanced
+              // open Advanced so the Balance URL's change is in view too
               await page.locator(".editor details.advanced > summary").click();
               const tokHint = await page.evaluate(() => t("optional · the account's system access token"));
               await page.getByPlaceholder(tokHint, { exact: true }).fill("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln");
             } else {
               await page.locator(".row.provider", { hasText: "Relay" }).click();
+              const adv = page.locator(".editor details.advanced");
+              await adv.waitFor({ state: "attached" });
+              if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
             }
 
             const fix = page.locator(".editor .bal-fix");
@@ -435,8 +443,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.route("**/*", server(posted));
           await page.goto("http://magpie.test/?view=providers");
           await page.locator(".row.provider", { hasText: "Relay" }).click();
-          // a saved Balance URL opens Advanced, where it is asked
-          assert(await page.locator(".editor details.advanced").evaluate((d) => d.open), "Advanced is open");
+          await page.locator(".editor .bal-path").waitFor({ state: "attached" });
+          // a custom provider's Advanced starts folded; open it to reach the field
+          const adv = page.locator(".editor details.advanced");
+          assert.equal(await adv.evaluate((d) => d.open), false, "Advanced is folded");
+          await adv.locator(":scope > summary").click();
           await page.locator(".editor .bal-path").fill(typed);
           const to = "https://relay.example.com" + endpoint;
           await page.locator(".editor .bal-fix").getByRole("button", { name: "Use " + to, exact: true }).click();

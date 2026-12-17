@@ -63,6 +63,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator(".row.provider", { has: page.locator(".name", { hasText: /^002$/ }) }).click();
         const ed = page.locator(".editor");
         await ed.waitFor();
+        // More endpoints sits inside a custom provider's Advanced fold
+        const adv = ed.locator("details.advanced");
+        await adv.waitFor({ state: "attached" });
+        if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
         const more = ed.locator("details.more:not(.advanced)");
         await more.locator("summary", { hasText: w.more }).click();
         const hint = more.locator(".hint", { hasText: w.prices });

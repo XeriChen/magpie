@@ -83,7 +83,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await row.locator("button", { hasText: "My Box" }).click();
         const tick = page.locator(".editor label.tick", { hasText: w.tick }).locator("input");
         await tick.waitFor({ state: "attached" });
-        assert.equal(await page.locator(".editor details.advanced").evaluate((d) => d.open), true, "Advanced opens, the switch on");
+        // Unmasked is a custom provider's default now, so Advanced starts folded
+        const adv = page.locator(".editor details.advanced");
+        assert.equal(await adv.evaluate((d) => d.open), false, "Advanced starts folded");
+        await adv.locator(":scope > summary").click();
         assert.equal(await tick.isChecked(), true);
         assert.deepEqual(errors, []);
       });

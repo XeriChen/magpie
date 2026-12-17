@@ -83,7 +83,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert(await line.isVisible(), "back when the URL is cleared");
           // Check balance tells where it is found now
           await page.locator(".editor").getByRole("button", { name: await tr("Check balance"), exact: true }).click();
-          await page.locator(".editor .bal-res.ok").waitFor();
+          await page.locator(".editor details.advanced .bal-res.ok").waitFor();
           await page.waitForFunction(() => document.querySelector(".editor .bal-found span")?.textContent.includes("/api/usage/token"));
           // Use: the query goes into the fields, to be changed
           await line.getByRole("button", { name: await tr("Use"), exact: true }).click();
@@ -96,8 +96,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await open("Plain");
           assert.equal(await line.count() && await line.isVisible(), false, "no line with nothing found");
           await page.locator(".editor").getByRole("button", { name: await tr("Check balance"), exact: true }).click();
-          await page.waitForFunction(() => document.querySelector(".editor .bal-res")?.textContent !== "…");
-          assert.equal(await page.locator(".editor .bal-res").textContent(), await tr("No balance at /v1/usage or /api/usage/token"));
+          await page.waitForFunction(() => document.querySelector(".editor details.advanced .bal-res")?.textContent !== "…");
+          assert.equal(await page.locator(".editor details.advanced .bal-res").textContent(), await tr("No balance at /v1/usage or /api/usage/token"));
 
           // looked at and found nothing: said in the editor, with Detect again
           await open("Miss");

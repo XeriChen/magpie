@@ -97,6 +97,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(await on(), ["Opus 5.5", "another-model", "gpt-5", "id-one", "id-two", "my-own-model"]);
 
       // Built-in icons: the presets' and the others, every one drawn
+      const adv = editor.locator("details.advanced");
+      if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
       await editor.locator(".icon-pick").getByRole("button", { name: w.icons, exact: true }).click();
       const grid = editor.locator(".icon-grid");
       await grid.waitFor();

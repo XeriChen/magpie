@@ -87,8 +87,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const pick = editor.locator(".icon-pick");
         const box = pick.getByRole("textbox", { name: w["Image or website URL"] });
         const saveBtn = editor.locator(".bar").getByRole("button", { name: w.Save, exact: true });
+        const unfold = async () => {
+          const adv = editor.locator("details.advanced");
+          await adv.waitFor({ state: "attached" });
+          if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
+        };
         const open = async () => {
           await row.click();
+          await unfold();
           await pick.waitFor();
           await pick.evaluate((p) => p.scrollIntoView({ block: "start" }));
         };

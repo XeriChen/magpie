@@ -16,15 +16,17 @@
 Gateway Key aliases 属于各自的 Key，目标为 `provider/model` 或 `group/name`，受该 Key 权限约束，见 [access](../../internal/access/access.go)。
 Routing Group、权重和 effort 使用上游语义；未知用量、价格和费用保留“未知”，价格单位为 USD/million tokens。
 
-旧前端曾在新建 Provider 时写入以下值。**本 fork 尚未定制这些默认值**；如后续明确要调整，只能由前端通过现有 API 写入，不能修改后端默认行为。
+新建自定义供应商由前端固定写入以下默认值；打开已有供应商保留其已保存的值，切换默认不会改写。这些值不改变后端默认行为，也不修改 Go 源码。
 
-| 开关 | 含义 |
+| 开关 | 当前处理 |
 | --- | --- |
-| `passErrors=true` | 错误直接交给客户端，禁止该策略下的重试与 failover |
-| `unredacted=true` | 请求不做该 Provider 的隐私脱敏 |
-| `codexAsSent=true` | Codex Responses 尽量按原样发送，具体边界依上游 |
+| `passErrors=true` | 新建自定义供应商固定默认；错误直接交给客户端，禁止该策略下的重试与 failover |
+| `unredacted=true` | 新建自定义供应商固定默认；请求不做该 Provider 的隐私脱敏 |
+| `codexAsSent=true` | 未写入：上游 GUI 保存请求结构不含该字段，需要上游支持后再接入 |
 
 字段说明见 [provider.go](../../internal/provider/provider.go)。不要由这些开关推导出全局禁止协议转换或旧“只改 model/thinking”的行为。
+
+自定义供应商的 New API / Sub2API 支持只是前端把上游类型映射到 Balance URL 路径（New API：`/api/usage/token` 或带 token 时 `/api/user/self`；Sub2API：`/v1/usage` 或带 token 时 `/api/v1/user/profile`），并通过现有 `provider/balance` 与 `usage/quotas/refresh` 查询 Key 与额度；New API 的 User ID 写入现有 `New-Api-User` 请求头。不包含上游令牌增删管理。
 
 ## 数据与恢复
 

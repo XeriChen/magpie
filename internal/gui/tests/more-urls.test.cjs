@@ -66,6 +66,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             assert.ok(words[s], `${lang} has "${s}"`);
           }
           const more = editor.locator("details.more", { has: page.locator(":scope > summary", { hasText: words["More endpoints"] }) });
+          const unfold = async () => {
+            const adv = editor.locator("details.advanced");
+            await adv.waitFor({ state: "attached" });
+            if (!(await adv.evaluate((d) => d.open))) await adv.locator(":scope > summary").click();
+          };
+          await unfold();
           await more.locator(":scope > summary").click();
           const url = more.getByLabel(words["Image and video URL"], { exact: true });
           await url.waitFor();
@@ -113,6 +119,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           // OpenAI picked on the saved one goes as openai, Auto as empty
           if (saved) {
             await page.locator(".row.provider", { hasText: "Relay" }).first().click();
+            await unfold();
             await more.locator(":scope > summary").click();
             await url.waitFor();
             await fmt.getByRole("button", { name: "OpenAI", exact: true }).click();
